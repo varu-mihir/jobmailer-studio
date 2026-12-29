@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS sent_mails (
     reply_snippet TEXT NOT NULL DEFAULT '',
     checked INTEGER NOT NULL DEFAULT 0,
     is_read INTEGER NOT NULL DEFAULT 0,
+    unread_count INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'Sent',
     bounce_reason TEXT NOT NULL DEFAULT ''
 );
@@ -149,6 +150,9 @@ def init_db():
             conn.execute("UPDATE sent_mails SET status = 'Replied' WHERE replied = 1")
         if "bounce_reason" not in columns:
             conn.execute("ALTER TABLE sent_mails ADD COLUMN bounce_reason TEXT NOT NULL DEFAULT ''")
+        if "unread_count" not in columns:
+            conn.execute("ALTER TABLE sent_mails ADD COLUMN unread_count INTEGER NOT NULL DEFAULT 0")
+            conn.execute("UPDATE sent_mails SET unread_count = 1 WHERE replied = 1 AND is_read = 0")
 
         prof_cols = [row["name"] for row in conn.execute("PRAGMA table_info(profiles)").fetchall()]
         if "footer" not in prof_cols:
@@ -419,7 +423,10 @@ def record_reply(mail_id, message_id, sender, subject, body, ts, snippet):
             (mail_id, normalize_id(message_id), sender, subject, body, ts),
         )
         conn.execute(
-            "UPDATE sent_mails SET replied=1, status='Replied', is_read=0, reply_at=?, reply_snippet=? WHERE id=?",
+            "UPDATE sent_mails "
+            "SET replied=1, status='Replied', is_read=0, "
+            "unread_count = CASE WHEN is_read=1 THEN 1 ELSE COALESCE(unread_count, 0) + 1 END, "
+            "reply_at=?, reply_snippet=? WHERE id=?",
             (ts, clean_snip, mail_id),
         )
         return _row(conn.execute("SELECT * FROM sent_mails WHERE id=?", (mail_id,)))
@@ -457,8 +464,24 @@ def record_bounce(recipient_email, bounce_reason, raw_message_id="", subject="De
 def mark_read(mail_id, is_read=1):
     """Mark a thread/reply as read (is_read=1) or unread (is_read=0)."""
     with connect() as conn:
-        conn.execute("UPDATE sent_mails SET is_read=? WHERE id=?", (1 if is_read else 0, mail_id))
+        if is_read:
+            conn.execute("UPDATE sent_mails SET is_read=1, unread_count=0 WHERE id=?", (mail_id,))
+        else:
+            conn.execute(
+                "UPDATE sent_mails SET is_read=0, unread_count=MAX(1, COALESCE(unread_count, 0)) WHERE id=?",
+                (mail_id,),
+            )
         return _row(conn.execute("SELECT * FROM sent_mails WHERE id=?", (mail_id,)))
+
+
+def total_unread_count() -> int:
+    """Return total unread incoming message count across all threads."""
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT COALESCE(SUM(CASE WHEN replied=1 AND is_read=0 THEN MAX(1, COALESCE(unread_count, 1)) ELSE 0 END), 0) AS n "
+            "FROM sent_mails"
+        ).fetchone()
+    return int(row["n"]) if row else 0
 
 
 def mark_checked(mail_id, checked=1):

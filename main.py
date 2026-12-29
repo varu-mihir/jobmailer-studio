@@ -72,7 +72,10 @@ class MainWindow(QMainWindow):
         self._mailer = None
         self._imap_worker = None
         self._nav_buttons: list[QPushButton] = []
-        self._current_theme = "medium"
+        self._current_theme = "ocean_light"
+        self._toast_mail_id: int | None = None
+        self._toast_seq: int = 0
+        self.unread_nav_badge: QLabel | None = None
 
         # ── Central Root Layout ──
         central = QWidget()
@@ -116,6 +119,20 @@ class MainWindow(QMainWindow):
             btn.setIconSize(QSize(17, 17))
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.clicked.connect(lambda checked, i=idx: self._navigate(i))
+            if idx == 3:
+                btn_lay = QHBoxLayout(btn)
+                btn_lay.setContentsMargins(0, 0, 12, 0)
+                btn_lay.addStretch()
+                self.unread_nav_badge = QLabel("", btn)
+                self.unread_nav_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                self.unread_nav_badge.setFixedHeight(20)
+                self.unread_nav_badge.setMinimumWidth(20)
+                self.unread_nav_badge.setVisible(False)
+                self.unread_nav_badge.setStyleSheet(
+                    "background: #DC3B46; color: #FFFFFF; border: none; "
+                    "border-radius: 10px; padding: 0 6px; font-size: 11px; font-weight: 700;"
+                )
+                btn_lay.addWidget(self.unread_nav_badge)
             sb_lay.addWidget(btn)
             self._nav_buttons.append(btn)
             self._nav_icon_names.append(icon_name)
@@ -177,9 +194,12 @@ class MainWindow(QMainWindow):
         tb_lay.addWidget(self.page_title)
         tb_lay.addStretch()
 
-        self.toast_banner = QLabel("")
+        self.toast_banner = QPushButton("")
         self.toast_banner.setObjectName("toastBanner")
         self.toast_banner.setProperty("toastState", "ok")
+        self.toast_banner.setProperty("hasMail", "false")
+        self.toast_banner.setVisible(False)
+        self.toast_banner.clicked.connect(self._on_toast_clicked)
         tb_lay.addWidget(self.toast_banner)
 
         self.status_dot = QFrame()
@@ -199,7 +219,7 @@ class MainWindow(QMainWindow):
 
         self.refresh_btn = QPushButton("  Refresh Now")
         self.refresh_btn.setObjectName("refreshBtn")
-        self.refresh_btn.setIcon(make_icon("refresh", "#FFFFFF"))
+        self.refresh_btn.setIcon(make_icon("refresh", ThemeManager.get_theme()["btn_text"]))
         self.refresh_btn.setIconSize(QSize(15, 15))
         self.refresh_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.refresh_btn.clicked.connect(self._on_manual_refresh)
@@ -234,6 +254,7 @@ class MainWindow(QMainWindow):
         self.history_page.thread_updated.connect(self._on_thread_data_changed)
         self.settings_page.credentials_saved.connect(self._on_credentials_saved)
         self.settings_page.theme_changed.connect(self._on_theme_changed)
+        self.guide_page.navigate_requested.connect(self._navigate)
         self.bulk_page.send_complete.connect(self._refresh_all)
         self.profiles_page.refresh()
 
@@ -353,7 +374,7 @@ class MainWindow(QMainWindow):
         # so nav icons, the refresh button and the status chip never get stuck
         # showing the previous theme's colors.
         theme = ThemeManager.get_theme()
-        self.refresh_btn.setIcon(make_icon("refresh", "#FFFFFF"))
+        self.refresh_btn.setIcon(make_icon("refresh", theme["btn_text"]))
         for i, btn in enumerate(self._nav_buttons):
             is_active = btn.property("active") == "true"
             btn.setIcon(make_icon(
@@ -410,13 +431,43 @@ class MainWindow(QMainWindow):
         self.status_dot.style().unpolish(self.status_dot)
         self.status_dot.style().polish(self.status_dot)
 
-    def _set_toast_banner(self, text: str, state: str = "ok", clear_ms: int = 6000):
+    def _set_toast_banner(self, text: str, state: str = "ok", clear_ms: int = 6000, mail_id: int | None = None):
+        self._toast_seq += 1
+        seq = self._toast_seq
+        self._toast_mail_id = mail_id
         self.toast_banner.setText(text)
         self.toast_banner.setProperty("toastState", state)
+        self.toast_banner.setProperty("hasMail", "true" if mail_id else "false")
+        self.toast_banner.setCursor(
+            Qt.CursorShape.PointingHandCursor if mail_id else Qt.CursorShape.ArrowCursor
+        )
+        self.toast_banner.setVisible(bool(text))
         self.toast_banner.style().unpolish(self.toast_banner)
         self.toast_banner.style().polish(self.toast_banner)
-        if clear_ms > 0:
-            QTimer.singleShot(clear_ms, lambda: self.toast_banner.setText(""))
+        if clear_ms > 0 and text:
+            def _clear():
+                if self._toast_seq == seq:
+                    self._toast_mail_id = None
+                    self.toast_banner.setText("")
+                    self.toast_banner.setProperty("hasMail", "false")
+                    self.toast_banner.setVisible(False)
+            QTimer.singleShot(clear_ms, _clear)
+
+    def _on_toast_clicked(self):
+        if self._toast_mail_id:
+            mid = self._toast_mail_id
+            self._set_toast_banner("", clear_ms=0, mail_id=None)
+            self._open_thread_in_workspace(mid)
+
+    def _refresh_unread_badges(self):
+        if self.unread_nav_badge is None:
+            return
+        total = db.total_unread_count()
+        if total > 0:
+            self.unread_nav_badge.setText(str(total) if total <= 99 else "99+")
+            self.unread_nav_badge.setVisible(True)
+        else:
+            self.unread_nav_badge.setVisible(False)
 
     @Slot(bool)
     def _on_imap_status(self, connected: bool):
@@ -431,47 +482,51 @@ class MainWindow(QMainWindow):
         name = mail_row.get("hr_name") or mail_row.get("recipient", "Someone")
         company = mail_row.get("company", "")
         company_tag = f" ({company})" if company else ""
-        snippet = mail_row.get("reply_snippet", "")[:90]
+        mail_id = mail_row.get("id")
+        is_viewing = (self.stack.currentIndex() == 3)
 
-        # Show desktop toast notification
-        self._show_toast(
-            f"New Reply from {name}{company_tag}",
-            snippet or "An HR contact has replied to your application.",
+        # Clickable top notification banner
+        self._set_toast_banner(
+            f"Reply from {name}{company_tag} — Click to open",
+            state="ok",
+            clear_ms=9000,
+            mail_id=mail_id,
         )
 
-        # Show top banner
-        self._set_toast_banner(f"Reply from {name}{company_tag} received live!", state="ok", clear_ms=7000)
-
-        # Live auto-update open thread view immediately
-        self.history_page.on_live_thread_update(mail_row)
+        # Real-time WhatsApp/Instagram-style chatbox & feed update
+        self.history_page.on_live_thread_update(mail_row, is_viewing_page=is_viewing)
         self.dashboard_page.refresh()
         self.excel_page.refresh()
         self.refresh_pinned()
+        self._refresh_unread_badges()
 
     @Slot(dict)
     def _on_bounce_found(self, mail_row: dict):
         recipient = mail_row.get("recipient", "Unknown")
-        reason = mail_row.get("bounce_reason", "Mailbox unavailable")[:80]
+        mail_id = mail_row.get("id")
+        is_viewing = (self.stack.currentIndex() == 3)
 
-        # Show desktop notification
-        self._show_toast(
-            "Email Delivery Failed (Bounce)",
-            f"Delivery to {recipient} failed: {reason}",
+        self._set_toast_banner(
+            f"Delivery to {recipient} bounced — Click to inspect",
+            state="err",
+            clear_ms=9000,
+            mail_id=mail_id,
         )
 
-        self._set_toast_banner(f"Delivery to {recipient} bounced.", state="err", clear_ms=8000)
-
-        # Live auto-update open thread view immediately
-        self.history_page.on_live_thread_update(mail_row)
+        self.history_page.on_live_thread_update(mail_row, is_viewing_page=is_viewing)
         self.dashboard_page.refresh()
         self.excel_page.refresh()
         self.refresh_pinned()
+        self._refresh_unread_badges()
 
     @Slot(int)
     def _on_sync_done(self, count: int):
         if count > 0:
-            self._show_toast("Inbox Sync Complete", f"Found {count} new update{'s' if count != 1 else ''}.")
-            self._set_toast_banner(f"Found {count} new update{'s' if count != 1 else ''}.", state="ok", clear_ms=6000)
+            self._set_toast_banner(
+                f"Found {count} new update{'s' if count != 1 else ''}.",
+                state="ok",
+                clear_ms=6000,
+            )
         self._refresh_all()
 
     @Slot(str)
@@ -504,11 +559,13 @@ class MainWindow(QMainWindow):
         self.history_page.refresh()
         self.excel_page.refresh()
         self.refresh_pinned()
+        self._refresh_unread_badges()
 
     def _on_thread_data_changed(self):
         self.dashboard_page.refresh()
         self.excel_page.refresh()
         self.refresh_pinned()
+        self._refresh_unread_badges()
 
     def refresh_pinned(self):
         while self.pinned_layout.count() > 1:
@@ -567,10 +624,17 @@ class MainWindow(QMainWindow):
             r1.addWidget(name_lbl, 1)
 
             if is_unread:
-                un_dot = QLabel("●", card)
-                un_dot.setStyleSheet(f"border: none; background: transparent; font-size: 11px; color: {theme['gold_accent']}; font-weight: bold;")
-                un_dot.setToolTip("Unread Reply")
-                r1.addWidget(un_dot)
+                unread_cnt = max(1, int(m.get("unread_count") or 1))
+                un_badge = QLabel(str(unread_cnt) if unread_cnt <= 99 else "99+", card)
+                un_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                un_badge.setFixedHeight(18)
+                un_badge.setMinimumWidth(18)
+                un_badge.setStyleSheet(
+                    "border: none; background: #DC3B46; color: #FFFFFF; "
+                    "border-radius: 9px; padding: 0 5px; font-size: 10px; font-weight: 700;"
+                )
+                un_badge.setToolTip(f"{unread_cnt} unread repl{'y' if unread_cnt == 1 else 'ies'}")
+                r1.addWidget(un_badge)
 
             c_lay.addLayout(r1)
 
@@ -636,7 +700,7 @@ class MainWindow(QMainWindow):
         painter.setBrush(QColor(theme["accent"]))
         painter.setPen(Qt.PenStyle.NoPen)
         painter.drawRoundedRect(0, 0, size, size, size * 0.22, size * 0.22)
-        glyph = make_pixmap("send", "#FFFFFF", int(size * 0.56))
+        glyph = make_pixmap("send", theme["btn_text"], int(size * 0.56))
         painter.drawPixmap((size - glyph.width()) // 2, (size - glyph.height()) // 2, glyph)
         painter.end()
         return QIcon(canvas)

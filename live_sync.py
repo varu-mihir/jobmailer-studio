@@ -361,14 +361,17 @@ class ImapIdleWorker(QThread):
                         self.sync_done.emit(found)
                         continue
 
-                    # Instant check: did a new email arrive?
+                    # Instant check: flush server state with NOOP, then check UIDNEXT
+                    client.noop()
                     status = client.folder_status("INBOX", ["UIDNEXT"])
                     current_uidnext = status.get(b"UIDNEXT", 0)
 
                     if current_uidnext > self._last_uidnext and self._last_uidnext > 0:
                         # New message(s) arrived in Gmail!
-                        # Search for the exact new UIDs
-                        new_uids = client.search(["UID", f"{self._last_uidnext}:*"])
+                        new_uids = [
+                            u for u in client.search(["UID", f"{self._last_uidnext}:*"])
+                            if u >= self._last_uidnext
+                        ]
                         if new_uids:
                             self._scan_uids(client, new_uids)
                         self._last_uidnext = current_uidnext

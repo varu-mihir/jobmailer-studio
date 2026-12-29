@@ -1,312 +1,527 @@
 """
-JobMailer Studio - Theme Engine (Eye-Comfort Layered System).
+JobMailer Studio - Theme Engine (Lavender Dusk & Ocean Breeze: Light & Dark).
 
-Default Theme: "medium" (Calm Mist - Soft Light)
-- Cool, low-glare mist canvas (#EEF2F5) with soft cloud cards (#F7F9FB) instead
-  of harsh #FFFFFF, paired with calming muted eucalyptus-teal (#256D6B) so
-  5+ hour sessions feel restful on the eyes.
-
-Optional Theme: "dusk" (Midnight Slate - Soft Dark)
-- Soft slate charcoal (#1A1F26) with gentle silver-mist typography (#D8DEE9)
-  and muted seafoam accent (#4CA69E) - zero pitch-black contrast glare.
+Themes defined from theme_C_D_colors.md:
+- Lavender Dusk: "lavender_light" (Light) and "lavender_dark" (Dark)
+- Ocean Breeze:  "ocean_light"    (Light) and "ocean_dark"    (Dark)
 """
 
 from PySide6.QtGui import QColor, QPalette
 
 
-MEDIUM_SLATE_THEME = {
-    "name":               "medium",
-    # ── Layer 0: Main Canvas (Soft anti-glare mist, never harsh #FFFFFF) ──
-    "bg":                 "#ECF0F4",  # Calm cool mist background
-    "bg_topbar":          "#F3F6F9",  # Soft off-white top bar
+LAVENDER_LIGHT_THEME = {
+    "name":               "lavender_light",
+    # ── 1. Main Canvas, Sidebar & Top Bar ──
+    "bg":                 "#F3F0F6",
+    "bg_topbar":          "#F8F6FA",
+    "bg_sidebar":         "#E9E4F0",
+    "sidebar_bd":         "#DDD6E6",
+    "nav_hover_bg":       "#E9E2F2",
+    "nav_active_bg":      "#E9E1F5",
+    "nav_active_fg":      "#5A4B7F",
+    "nav_active_bd":      "#675495",
 
-    # ── Layer 1: Sidebar ──
-    "bg_sidebar":         "#E3E8EE",  # Gentle cool stone-slate sidebar
-    "sidebar_bd":         "#D1D9E2",  # Subtle right border
-    "nav_hover_bg":       "#EAEFF4",
-    "nav_active_bg":      "#F6F9FB",
-    "nav_active_fg":      "#1F6664",
-    "nav_active_bd":      "#2B7A78",
+    # ── 2. Panes, Cards, Inputs & Borders ──
+    "bg_pane":            "#ECE8F2",
+    "feed_pane_bd":       "#DDD6E6",
+    "bg_chat_pane":       "#F8F5FA",
+    "chat_pane_bd":       "#DDD6E6",
+    "bg_card":            "#FCFAFD",
+    "bg_card_hov":        "#F3EFF9",
+    "bg_subcard":         "#F7F4F9",
+    "bg_input":           "#FCFAFD",
+    "border":             "#DDD6E6",
+    "border_subtle":      "#E9E4EF",
+    "border_input":       "#C2BBCB",
+    "border_focus":       "#675495",
+    "scrollbar":          "#BEB8C8",
 
-    # ── Layer 2: Mail Thread Panes ──
-    "bg_pane":            "#E8EDF2",  # Middle Thread Feed Pane
-    "feed_pane_bd":       "#D3DCE5",
-    "bg_chat_pane":       "#F4F7FA",  # Right Thread Detail Pane (soft off-white)
-    "chat_pane_bd":       "#D3DCE5",
+    # ── 3. Pinned Dock & Thread List Cards ──
+    "pinned_bg":          "#E5DFEC",
+    "pinned_bd":          "#D1CADA",
+    "pinned_item_bg":     "#FCFAFD",
+    "pinned_item_bd":     "#C5BCD6",
+    "pinned_item_acc":    "#675495",
+    "pinned_item_hov":    "#F3EFF9",
+    "thread_card_bg":     "#FCFAFD",
+    "thread_card_bd":     "#DDD6E6",
+    "thread_card_hov":    "#F3EFF9",
+    "thread_card_sel":    "#E9E1F5",
+    "thread_card_sel_bd": "#675495",
+    "thread_card_unread": "#FEFEFE",
 
-    # ── Layer 3: Cards, Headers & Inputs ──
-    "bg_card":            "#F6F8FB",  # Soft cloud cards (low glare)
-    "bg_card_hov":        "#EEF3F7",
-    "bg_subcard":         "#EEF2F6",  # Thread header & reply bar
-    "bg_input":           "#FAFBFD",  # Gentle soft white input surface
+    # ── 4. Typography, Brand & Semantic Accents ──
+    "text":               "#332F3D",
+    "text_sub":           "#4A4558",
+    "text_dim":           "#625B72",
+    "accent":             "#675495",
+    "accent_hov":         "#5B4A83",
+    "accent_press":       "#4D3F70",
+    "gold_accent":        "#865818",
+    "btn_text":           "#FCFAFF",
+    "success":            "#2C6B47",
+    "warning":            "#865818",
+    "danger":             "#A63D45",
+    "danger_hov":         "#8F343B",
+    "disabled_bg":        "#E4DEEB",
+    "disabled_fg":        "#8E889A",
 
-    # ── Layer 4: Pinned Important Dock ──
-    "pinned_bg":          "#DCE3EB",  # Soft inset container in sidebar
-    "pinned_bd":          "#C8D2DE",
-    "pinned_item_bg":     "#F3F6FA",  # Calm tinted card (no harsh yellow)
-    "pinned_item_bd":     "#C7D4E2",
-    "pinned_item_acc":    "#3A7CA5",  # Calm slate-blue accent strip
-    "pinned_item_hov":    "#E9EFF6",
-
-    # ── Thread List Cards (Middle Panel) ──
-    "thread_card_bg":     "#F6F8FB",
-    "thread_card_bd":     "#D8E0E8",
-    "thread_card_hov":    "#EEF3F7",
-    "thread_card_sel":    "#E2EFEF",  # Soft eucalyptus highlight
-    "thread_card_sel_bd": "#2B7A78",
-    "thread_card_unread": "#F8FAFC",
-
-    # ── Borders ──
-    "border":             "#D6DFE8",
-    "border_subtle":      "#E1E7EE",
-    "border_input":       "#C4CFD9",
-    "border_focus":       "#2B7A78",
-
-    # ── Typography (Soft charcoal ink, comfortable contrast without eye fatigue) ──
-    "text":               "#1F2933",
-    "text_sub":           "#4A5766",
-    "text_dim":           "#6E7B8A",
-
-    # ── Brand & Semantic Accents (Muted, natural, zero neon) ──
-    "accent":             "#256D6B",  # Calm eucalyptus teal
-    "accent_hov":         "#1E5A58",
-    "accent_press":       "#174745",
-    "gold_accent":        "#B87D24",  # Muted amber unread dot
-    "btn_text":           "#F7FAFC",
-    "success":            "#2B7551",
-    "warning":            "#A66E24",
-    "danger":             "#B04641",
-    "danger_hov":         "#933632",
-
-    # ── Dashboard Stat Accents ──
-    "stat_blue":          "#256D6B",
-    "stat_teal":          "#2E6F8E",
-    "stat_green":         "#2B7551",
-    "stat_amber":         "#A66E24",
-    "stat_red":           "#B04641",
+    # ── 5. Dashboard Stats & Tables ──
+    "stat_blue":          "#2F628F",
+    "stat_teal":          "#1D6674",
+    "stat_green":         "#2C6B47",
+    "stat_amber":         "#865818",
+    "stat_red":           "#A63D45",
     "stat_indigo":        "#5E548E",
+    "table_bg":           "#FCFAFD",
+    "table_grid":         "#E6E1ED",
+    "table_sel":          "rgba(103, 84, 149, 0.12)",
+    "table_sel_text":     "#332F3D",
+    "table_header":       "#ECE8F2",
 
-    # ── Tables ──
-    "table_bg":           "#F7F9FB",
-    "table_grid":         "#DFE6ED",
-    "table_sel":          "rgba(37, 109, 107, 0.11)",
-    "table_sel_text":     "#1F2933",
-    "table_header":       "#EDF1F6",
+    # ── 6. Status Badges & Topbar Chips ──
+    "badge_sent_bg":      "#E7E2ED",
+    "badge_sent_fg":      "#4A4558",
+    "badge_sent_bd":      "#C0BBC8",
+    "badge_rep_bg":       "#E1EEE8",
+    "badge_rep_fg":       "#2E5C44",
+    "badge_rep_bd":       "#B4CABF",
+    "badge_bnc_bg":       "#F7E1E6",
+    "badge_bnc_fg":       "#8F3A52",
+    "badge_bnc_bd":       "#DDB7C1",
+    "badge_new_bg":       "#675495",
+    "badge_new_fg":       "#FCFAFF",
+    "status_ok_bg":       "#E1EEE8",
+    "status_ok_fg":       "#2E5C44",
+    "status_ok_bd":       "#B4CABF",
+    "status_err_bg":      "#F7E1E6",
+    "status_err_fg":      "#8F3A52",
+    "status_err_bd":      "#DDB7C1",
+    "status_warn_bg":     "#E9E0D8",
+    "status_warn_fg":     "#714E21",
+    "status_warn_bd":     "#CBBCAA",
 
-    # ── Status Badges & Topbar Live Dot ──
-    "badge_sent_bg":      "#E9EEF3",
-    "badge_sent_fg":      "#4A5766",
-    "badge_sent_bd":      "#CFD8E2",
-    "badge_rep_bg":       "#E2F0E8",
-    "badge_rep_fg":       "#215B3E",
-    "badge_rep_bd":       "#B4D7C3",
-    "badge_bnc_bg":       "#F4E5E4",
-    "badge_bnc_fg":       "#8A3530",
-    "badge_bnc_bd":       "#DFBEBC",
-    "badge_new_bg":       "#256D6B",
-    "badge_new_fg":       "#F7FAFC",
-
-    "status_ok_bg":       "#E2F0E8",
-    "status_ok_fg":       "#215B3E",
-    "status_ok_bd":       "#B4D7C3",
-    "status_err_bg":      "#F4E5E4",
-    "status_err_fg":      "#8A3530",
-    "status_err_bd":      "#DFBEBC",
-    "status_warn_bg":     "#F5EDE0",
-    "status_warn_fg":     "#7D5118",
-    "status_warn_bd":     "#DFC89F",
-
-    "disabled_bg":        "#DCE3EA",
-    "disabled_fg":        "#8D99A6",
-
-    # ── Mail Thread Message Cards ──
-    "bubble_out_bg":      "#E6F0EF",
-    "bubble_out_bd":      "#C3DCDA",
-    "bubble_out_acc":     "#256D6B",
-    "bubble_out_body":    "#F7FAFA",
-    "bubble_out_body_bd": "#D6E7E5",
-    "badge_out_bg":       "#D7E9E7",
-    "badge_out_fg":       "#1C5553",
-    "badge_out_bd":       "#B3D4D1",
-
-    "bubble_in_bg":       "#E6F1EB",
-    "bubble_in_bd":       "#C0DACB",
-    "bubble_in_acc":      "#2B7551",
-    "bubble_in_body":     "#F7FBF8",
-    "bubble_in_body_bd":  "#D2E6DA",
-    "badge_in_bg":        "#D6EADA",
-    "badge_in_fg":        "#215B3E",
-    "badge_in_bd":        "#AED3BC",
-
-    "bubble_bnc_bg":      "#F5E8E7",
-    "bubble_bnc_bd":      "#DFC3C1",
-    "bubble_bnc_acc":     "#B04641",
-    "bubble_bnc_body":    "#FAF6F6",
-    "bubble_bnc_body_bd": "#EAD4D3",
-    "badge_bnc_card_bg":  "#EED8D6",
-    "badge_bnc_card_fg":  "#8A3530",
-    "badge_bnc_card_bd":  "#D9B4B1",
-
-    "quote_bg":           "#EAEFF4",
-    "chip_bg":            "#E2EFEF",
-    "chip_fg":            "#1C5553",
-    "chip_bd":            "#BBD7D5",
-    "scrollbar":          "#C4CFD9",
+    # ── 7. Mail Thread Message Bubbles & Chips ──
+    "bubble_out_bg":      "#EAE3F6",
+    "bubble_out_bd":      "#CBC1DF",
+    "bubble_out_acc":     "#675495",
+    "bubble_out_body":    "#F8F4FB",
+    "bubble_out_body_bd": "#DAD2EA",
+    "badge_out_bg":       "#DDD5EC",
+    "badge_out_fg":       "#57497B",
+    "badge_out_bd":       "#BCB2D0",
+    "bubble_in_bg":       "#E1EEE8",
+    "bubble_in_bd":       "#B6CFC1",
+    "bubble_in_acc":      "#2C6B47",
+    "bubble_in_body":     "#F5F7F8",
+    "bubble_in_body_bd":  "#CBDED5",
+    "badge_in_bg":        "#CFE1D8",
+    "badge_in_fg":        "#2F604C",
+    "badge_in_bd":        "#A7C1B5",
+    "bubble_bnc_bg":      "#F7E1E6",
+    "bubble_bnc_bd":      "#E4BABF",
+    "bubble_bnc_acc":     "#A63D45",
+    "bubble_bnc_body":    "#FBF4F7",
+    "bubble_bnc_body_bd": "#EDCDD3",
+    "badge_bnc_card_bg":  "#EFD1D6",
+    "badge_bnc_card_fg":  "#8F3A52",
+    "badge_bnc_card_bd":  "#D7ABB5",
+    "quote_bg":           "#F5F2F7",
+    "chip_bg":            "#E9E1F5",
+    "chip_fg":            "#57497B",
+    "chip_bd":            "#C4BBD6",
 }
 
 
-DUSK_SLATE_THEME = {
-    "name":               "dusk",
-    # ── Layer 0: Main Canvas (Soft Midnight Slate - Nord-inspired, zero harsh black) ──
-    "bg":                 "#1B2027",
-    "bg_topbar":          "#161A20",
+LAVENDER_DARK_THEME = {
+    "name":               "lavender_dark",
+    # ── 1. Main Canvas, Sidebar & Top Bar ──
+    "bg":                 "#1C1A22",
+    "bg_topbar":          "#1A1820",
+    "bg_sidebar":         "#17151D",
+    "sidebar_bd":         "#35313F",
+    "nav_hover_bg":       "#262232",
+    "nav_active_bg":      "#342E46",
+    "nav_active_fg":      "#C3B4E5",
+    "nav_active_bd":      "#B8A6E3",
 
-    # ── Layer 1: Sidebar ──
-    "bg_sidebar":         "#161A20",
-    "sidebar_bd":         "#2B333E",
-    "nav_hover_bg":       "#212731",
-    "nav_active_bg":      "#242C37",
-    "nav_active_fg":      "#6BC2B9",
-    "nav_active_bd":      "#4CA69E",
+    # ── 2. Panes, Cards, Inputs & Borders ──
+    "bg_pane":            "#19171F",
+    "feed_pane_bd":       "#35313F",
+    "bg_chat_pane":       "#211E28",
+    "chat_pane_bd":       "#35313F",
+    "bg_card":            "#26232E",
+    "bg_card_hov":        "#2C2839",
+    "bg_subcard":         "#201E27",
+    "bg_input":           "#19171E",
+    "border":             "#35313F",
+    "border_subtle":      "#2F2B38",
+    "border_input":       "#514D5B",
+    "border_focus":       "#B8A6E3",
+    "scrollbar":          "#54505E",
 
-    # ── Layer 2: Mail Thread Panes ──
-    "bg_pane":            "#1F252E",
-    "feed_pane_bd":       "#2D3540",
-    "bg_chat_pane":       "#222933",
-    "chat_pane_bd":       "#2D3540",
+    # ── 3. Pinned Dock & Thread List Cards ──
+    "pinned_bg":          "#221F29",
+    "pinned_bd":          "#413D4B",
+    "pinned_item_bg":     "#26232E",
+    "pinned_item_bd":     "#4F4860",
+    "pinned_item_acc":    "#B8A6E3",
+    "pinned_item_hov":    "#2C2839",
+    "thread_card_bg":     "#26232E",
+    "thread_card_bd":     "#35313F",
+    "thread_card_hov":    "#2C2839",
+    "thread_card_sel":    "#342E46",
+    "thread_card_sel_bd": "#B8A6E3",
+    "thread_card_unread": "#2E2B36",
 
-    # ── Layer 3: Cards, Headers & Inputs ──
-    "bg_card":            "#222933",
-    "bg_card_hov":        "#28303C",
-    "bg_subcard":         "#1E242D",
-    "bg_input":           "#181D24",
+    # ── 4. Typography, Brand & Semantic Accents ──
+    "text":               "#E4E0EC",
+    "text_sub":           "#C6C1D2",
+    "text_dim":           "#A8A2B8",
+    "accent":             "#B8A6E3",
+    "accent_hov":         "#C1B1E6",
+    "accent_press":       "#9E8FC3",
+    "gold_accent":        "#DCB675",
+    "btn_text":           "#1F1833",
+    "success":            "#7FBF98",
+    "warning":            "#DCB675",
+    "danger":             "#E58F93",
+    "danger_hov":         "#E99FA2",
+    "disabled_bg":        "#2E2A36",
+    "disabled_fg":        "#7E798B",
 
-    # ── Layer 4: Pinned Important Dock ──
-    "pinned_bg":          "#191E25",
-    "pinned_bd":          "#2B333E",
-    "pinned_item_bg":     "#232A35",
-    "pinned_item_bd":     "#344152",
-    "pinned_item_acc":    "#5A96BD",
-    "pinned_item_hov":    "#2A323F",
+    # ── 5. Dashboard Stats & Tables ──
+    "stat_blue":          "#8DB8E0",
+    "stat_teal":          "#82C6D1",
+    "stat_green":         "#7FBF98",
+    "stat_amber":         "#DCB675",
+    "stat_red":           "#E58F93",
+    "stat_indigo":        "#B3A6E0",
+    "table_bg":           "#26232E",
+    "table_grid":         "#302D3A",
+    "table_sel":          "rgba(184, 166, 227, 0.16)",
+    "table_sel_text":     "#E4E0EC",
+    "table_header":       "#18161E",
 
-    # ── Thread List Cards ──
-    "thread_card_bg":     "#242B35",
-    "thread_card_bd":     "#313A47",
-    "thread_card_hov":    "#2A323E",
-    "thread_card_sel":    "#1F3436",
-    "thread_card_sel_bd": "#4CA69E",
-    "thread_card_unread": "#27303C",
+    # ── 6. Status Badges & Topbar Chips ──
+    "badge_sent_bg":      "#2A2732",
+    "badge_sent_fg":      "#C6C1D2",
+    "badge_sent_bd":      "#514E5A",
+    "badge_rep_bg":       "#213029",
+    "badge_rep_fg":       "#98C7AD",
+    "badge_rep_bd":       "#3F564A",
+    "badge_bnc_bg":       "#3A242C",
+    "badge_bnc_fg":       "#EBA8BA",
+    "badge_bnc_bd":       "#664550",
+    "badge_new_bg":       "#B8A6E3",
+    "badge_new_fg":       "#1F1833",
+    "status_ok_bg":       "#213029",
+    "status_ok_fg":       "#98C7AD",
+    "status_ok_bd":       "#3F564A",
+    "status_err_bg":      "#3A242C",
+    "status_err_fg":      "#EBA8BA",
+    "status_err_bd":      "#664550",
+    "status_warn_bg":     "#433B39",
+    "status_warn_fg":     "#DEC093",
+    "status_warn_bd":     "#6A5C50",
 
-    # ── Borders ──
-    "border":             "#2D3540",
-    "border_subtle":      "#262D37",
-    "border_input":       "#384250",
-    "border_focus":       "#4CA69E",
+    # ── 7. Mail Thread Message Bubbles & Chips ──
+    "bubble_out_bg":      "#302A41",
+    "bubble_out_bd":      "#514868",
+    "bubble_out_acc":     "#B8A6E3",
+    "bubble_out_body":    "#282533",
+    "bubble_out_body_bd": "#403954",
+    "badge_out_bg":       "#3E3651",
+    "badge_out_fg":       "#C5B7E6",
+    "badge_out_bd":       "#605676",
+    "bubble_in_bg":       "#213029",
+    "bubble_in_bd":       "#385244",
+    "bubble_in_acc":      "#7FBF98",
+    "bubble_in_body":     "#25262D",
+    "bubble_in_body_bd":  "#2C4136",
+    "badge_in_bg":        "#2A3E34",
+    "badge_in_fg":        "#9DCDB6",
+    "badge_in_bd":        "#476254",
+    "bubble_bnc_bg":      "#3A242C",
+    "bubble_bnc_bd":      "#633E45",
+    "bubble_bnc_acc":     "#E58F93",
+    "bubble_bnc_body":    "#2B232E",
+    "bubble_bnc_body_bd": "#4F3138",
+    "badge_bnc_card_bg":  "#4B2F36",
+    "badge_bnc_card_fg":  "#EBA8BA",
+    "badge_bnc_card_bd":  "#734D57",
+    "quote_bg":           "#1E1C24",
+    "chip_bg":            "#342E46",
+    "chip_fg":            "#C5B7E6",
+    "chip_bd":            "#58506E",
+}
 
-    # ── Typography (Soft silver-mist, zero halation glare) ──
-    "text":               "#D8DEE9",
-    "text_sub":           "#A5B0C0",
-    "text_dim":           "#798596",
 
-    # ── Brand & Semantic Accents ──
-    "accent":             "#3E8E87",
-    "accent_hov":         "#337872",
-    "accent_press":       "#29635E",
-    "gold_accent":        "#D4A359",
-    "btn_text":           "#F2F6FA",
-    "success":            "#5AA67E",
-    "warning":            "#CF9B52",
-    "danger":             "#CE6D68",
-    "danger_hov":         "#B85954",
+OCEAN_LIGHT_THEME = {
+    "name":               "ocean_light",
+    # ── 1. Main Canvas, Sidebar & Top Bar ──
+    "bg":                 "#EDF4F5",
+    "bg_topbar":          "#F4F9F9",
+    "bg_sidebar":         "#E0ECEE",
+    "sidebar_bd":         "#CFE0E3",
+    "nav_hover_bg":       "#DBECEE",
+    "nav_active_bg":      "#D6EBEE",
+    "nav_active_fg":      "#1F5A66",
+    "nav_active_bd":      "#1D6674",
 
-    # ── Dashboard Stat Accents ──
-    "stat_blue":          "#5BB5AC",
-    "stat_teal":          "#64A7C4",
-    "stat_green":         "#5AA67E",
-    "stat_amber":         "#CF9B52",
-    "stat_red":           "#CE6D68",
-    "stat_indigo":        "#9C91C9",
+    # ── 2. Panes, Cards, Inputs & Borders ──
+    "bg_pane":            "#E5EFF0",
+    "feed_pane_bd":       "#CFE0E3",
+    "bg_chat_pane":       "#F4F8F9",
+    "chat_pane_bd":       "#CFE0E3",
+    "bg_card":            "#FAFDFD",
+    "bg_card_hov":        "#EAF5F6",
+    "bg_subcard":         "#F2F8F8",
+    "bg_input":           "#FAFDFD",
+    "border":             "#CFE0E3",
+    "border_subtle":      "#E0ECED",
+    "border_input":       "#B4C4C8",
+    "border_focus":       "#1D6674",
+    "scrollbar":          "#B0C1C5",
 
-    # ── Tables ──
-    "table_bg":           "#20262F",
-    "table_grid":         "#2D3540",
-    "table_sel":          "rgba(76, 166, 158, 0.16)",
-    "table_sel_text":     "#D8DEE9",
-    "table_header":       "#191E25",
+    # ── 3. Pinned Dock & Thread List Cards ──
+    "pinned_bg":          "#DAE8EA",
+    "pinned_bd":          "#C3D4D7",
+    "pinned_item_bg":     "#FAFDFD",
+    "pinned_item_bd":     "#ABC8CD",
+    "pinned_item_acc":    "#1D6674",
+    "pinned_item_hov":    "#EAF5F6",
+    "thread_card_bg":     "#FAFDFD",
+    "thread_card_bd":     "#CFE0E3",
+    "thread_card_hov":    "#EAF5F6",
+    "thread_card_sel":    "#D6EBEE",
+    "thread_card_sel_bd": "#1D6674",
+    "thread_card_unread": "#FEFEFE",
 
-    # ── Status Badges & Topbar Live Dot ──
-    "badge_sent_bg":      "#28303B",
-    "badge_sent_fg":      "#A5B0C0",
-    "badge_sent_bd":      "#384250",
-    "badge_rep_bg":       "#1E352B",
-    "badge_rep_fg":       "#89CCA6",
-    "badge_rep_bd":       "#305745",
-    "badge_bnc_bg":       "#392425",
-    "badge_bnc_fg":       "#E09F9B",
-    "badge_bnc_bd":       "#5D3A3B",
-    "badge_new_bg":       "#3E8E87",
-    "badge_new_fg":       "#F2F6FA",
+    # ── 4. Typography, Brand & Semantic Accents ──
+    "text":               "#24343A",
+    "text_sub":           "#3A4D54",
+    "text_dim":           "#4F666D",
+    "accent":             "#1D6674",
+    "accent_hov":         "#1A5A66",
+    "accent_press":       "#164C57",
+    "gold_accent":        "#7D5A15",
+    "btn_text":           "#F6FDFE",
+    "success":            "#2C6B47",
+    "warning":            "#7D5A15",
+    "danger":             "#A63D45",
+    "danger_hov":         "#8F343B",
+    "disabled_bg":        "#D8E6E8",
+    "disabled_fg":        "#7E9196",
 
-    "status_ok_bg":       "#1E352B",
-    "status_ok_fg":       "#89CCA6",
-    "status_ok_bd":       "#305745",
-    "status_err_bg":      "#392425",
-    "status_err_fg":      "#E09F9B",
-    "status_err_bd":      "#5D3A3B",
-    "status_warn_bg":     "#352D1E",
-    "status_warn_fg":     "#E0BF85",
-    "status_warn_bd":     "#5E4D2F",
+    # ── 5. Dashboard Stats & Tables ──
+    "stat_blue":          "#2F628F",
+    "stat_teal":          "#1D6674",
+    "stat_green":         "#2C6B47",
+    "stat_amber":         "#7D5A15",
+    "stat_red":           "#A63D45",
+    "stat_indigo":        "#5E548E",
+    "table_bg":           "#FAFDFD",
+    "table_grid":         "#DCE9EB",
+    "table_sel":          "rgba(29, 102, 116, 0.12)",
+    "table_sel_text":     "#24343A",
+    "table_header":       "#E4EEF0",
 
-    "disabled_bg":        "#262D37",
-    "disabled_fg":        "#697483",
+    # ── 6. Status Badges & Topbar Chips ──
+    "badge_sent_bg":      "#DCE9EB",
+    "badge_sent_fg":      "#3A4D54",
+    "badge_sent_bd":      "#B4C2C5",
+    "badge_rep_bg":       "#E2EEE2",
+    "badge_rep_fg":       "#2A5D44",
+    "badge_rep_bd":       "#B4CABA",
+    "badge_bnc_bg":       "#F6E3DF",
+    "badge_bnc_fg":       "#8E3E36",
+    "badge_bnc_bd":       "#DCBAB5",
+    "badge_new_bg":       "#1D6674",
+    "badge_new_fg":       "#F6FDFE",
+    "status_ok_bg":       "#E2EEE2",
+    "status_ok_fg":       "#2A5D44",
+    "status_ok_bd":       "#B4CABA",
+    "status_err_bg":      "#F6E3DF",
+    "status_err_fg":      "#8E3E36",
+    "status_err_bd":      "#DCBAB5",
+    "status_warn_bg":     "#E6E3D8",
+    "status_warn_fg":     "#67501E",
+    "status_warn_bd":     "#C6BEAA",
 
-    # ── Mail Thread Message Cards ──
-    "bubble_out_bg":      "#1D3133",
-    "bubble_out_bd":      "#2E4F52",
-    "bubble_out_acc":     "#4CA69E",
-    "bubble_out_body":    "#182628",
-    "bubble_out_body_bd": "#284042",
-    "badge_out_bg":       "#1C3638",
-    "badge_out_fg":       "#8AD1CA",
-    "badge_out_bd":       "#2F575A",
+    # ── 7. Mail Thread Message Bubbles & Chips ──
+    "bubble_out_bg":      "#D8ECF0",
+    "bubble_out_bd":      "#ABCCD2",
+    "bubble_out_acc":     "#1D6674",
+    "bubble_out_body":    "#F2F9FA",
+    "bubble_out_body_bd": "#C2DCE1",
+    "badge_out_bg":       "#C5DFE4",
+    "badge_out_fg":       "#1F5763",
+    "badge_out_bd":       "#9CBDC4",
+    "bubble_in_bg":       "#E2EEE2",
+    "bubble_in_bd":       "#B6CFBD",
+    "bubble_in_acc":      "#2C6B47",
+    "bubble_in_body":     "#F4F9F6",
+    "bubble_in_body_bd":  "#CCDECF",
+    "badge_in_bg":        "#D0E1D2",
+    "badge_in_fg":        "#3A6340",
+    "badge_in_bd":        "#AAC2AE",
+    "bubble_bnc_bg":      "#F6E3DF",
+    "bubble_bnc_bd":      "#E3BBBA",
+    "bubble_bnc_acc":     "#A63D45",
+    "bubble_bnc_body":    "#F9F6F6",
+    "bubble_bnc_body_bd": "#ECCFCD",
+    "badge_bnc_card_bg":  "#EED2D0",
+    "badge_bnc_card_fg":  "#8E3E36",
+    "badge_bnc_card_bd":  "#D6ADAA",
+    "quote_bg":           "#F0F6F7",
+    "chip_bg":            "#D6EBEE",
+    "chip_fg":            "#1F5763",
+    "chip_bd":            "#A8C6CB",
+}
 
-    "bubble_in_bg":       "#1D3028",
-    "bubble_in_bd":       "#2F4F41",
-    "bubble_in_acc":      "#5AA67E",
-    "bubble_in_body":     "#182620",
-    "bubble_in_body_bd":  "#2A4438",
-    "badge_in_bg":        "#1E362C",
-    "badge_in_fg":        "#8FD1AD",
-    "badge_in_bd":        "#315746",
 
-    "bubble_bnc_bg":      "#332325",
-    "bubble_bnc_bd":      "#523739",
-    "bubble_bnc_acc":     "#CE6D68",
-    "bubble_bnc_body":    "#281C1D",
-    "bubble_bnc_body_bd": "#442D2F",
-    "badge_bnc_card_bg":  "#392527",
-    "badge_bnc_card_fg":  "#E09F9B",
-    "badge_bnc_card_bd":  "#5D3B3E",
+OCEAN_DARK_THEME = {
+    "name":               "ocean_dark",
+    # ── 1. Main Canvas, Sidebar & Top Bar ──
+    "bg":                 "#152023",
+    "bg_topbar":          "#131D20",
+    "bg_sidebar":         "#111A1D",
+    "sidebar_bd":         "#2C3D42",
+    "nav_hover_bg":       "#1A2A2E",
+    "nav_active_bg":      "#223A40",
+    "nav_active_fg":      "#98CFD8",
+    "nav_active_bd":      "#82C6D1",
 
-    "quote_bg":           "#1E242C",
-    "chip_bg":            "rgba(76, 166, 158, 0.14)",
-    "chip_fg":            "#8AD1CA",
-    "chip_bd":            "#2F575A",
-    "scrollbar":          "#384250",
+    # ── 2. Panes, Cards, Inputs & Borders ──
+    "bg_pane":            "#121C1F",
+    "feed_pane_bd":       "#2C3D42",
+    "bg_chat_pane":       "#1A2629",
+    "chat_pane_bd":       "#2C3D42",
+    "bg_card":            "#1E2B2F",
+    "bg_card_hov":        "#203237",
+    "bg_subcard":         "#192428",
+    "bg_input":           "#121C1F",
+    "border":             "#2C3D42",
+    "border_subtle":      "#26363A",
+    "border_input":       "#48595D",
+    "border_focus":       "#82C6D1",
+    "scrollbar":          "#4C5C61",
+
+    # ── 3. Pinned Dock & Thread List Cards ──
+    "pinned_bg":          "#1A262A",
+    "pinned_bd":          "#38494E",
+    "pinned_item_bg":     "#1E2B2F",
+    "pinned_item_bd":     "#3D585F",
+    "pinned_item_acc":    "#82C6D1",
+    "pinned_item_hov":    "#203237",
+    "thread_card_bg":     "#1E2B2F",
+    "thread_card_bd":     "#2C3D42",
+    "thread_card_hov":    "#203237",
+    "thread_card_sel":    "#223A40",
+    "thread_card_sel_bd": "#82C6D1",
+    "thread_card_unread": "#263337",
+
+    # ── 4. Typography, Brand & Semantic Accents ──
+    "text":               "#DCEAEC",
+    "text_sub":           "#B8CCCF",
+    "text_dim":           "#94ADB2",
+    "accent":             "#82C6D1",
+    "accent_hov":         "#91CDD7",
+    "accent_press":       "#70AAB4",
+    "gold_accent":        "#D9B973",
+    "btn_text":           "#0E2328",
+    "success":            "#7FBF98",
+    "warning":            "#D9B973",
+    "danger":             "#E58F93",
+    "danger_hov":         "#E99FA2",
+    "disabled_bg":        "#253439",
+    "disabled_fg":        "#6E8387",
+
+    # ── 5. Dashboard Stats & Tables ──
+    "stat_blue":          "#8DB8E0",
+    "stat_teal":          "#82C6D1",
+    "stat_green":         "#7FBF98",
+    "stat_amber":         "#D9B973",
+    "stat_red":           "#E58F93",
+    "stat_indigo":        "#B3A6E0",
+    "table_bg":           "#1E2B2F",
+    "table_grid":         "#28383C",
+    "table_sel":          "rgba(130, 198, 209, 0.16)",
+    "table_sel_text":     "#DCEAEC",
+    "table_header":       "#121C1F",
+
+    # ── 6. Status Badges & Topbar Chips ──
+    "badge_sent_bg":      "#223034",
+    "badge_sent_fg":      "#B8CCCF",
+    "badge_sent_bd":      "#48575B",
+    "badge_rep_bg":       "#223227",
+    "badge_rep_fg":       "#96CAAD",
+    "badge_rep_bd":       "#3F5848",
+    "badge_bnc_bg":       "#382727",
+    "badge_bnc_fg":       "#E8ABA2",
+    "badge_bnc_bd":       "#644846",
+    "badge_new_bg":       "#82C6D1",
+    "badge_new_fg":       "#0E2328",
+    "status_ok_bg":       "#223227",
+    "status_ok_fg":       "#96CAAD",
+    "status_ok_bd":       "#3F5848",
+    "status_err_bg":      "#382727",
+    "status_err_fg":      "#E8ABA2",
+    "status_err_bd":      "#644846",
+    "status_warn_bg":     "#3C423A",
+    "status_warn_fg":     "#DAC591",
+    "status_warn_bd":     "#646350",
+
+    # ── 7. Mail Thread Message Bubbles & Chips ──
+    "bubble_out_bg":      "#20393F",
+    "bubble_out_bd":      "#385B62",
+    "bubble_out_acc":     "#82C6D1",
+    "bubble_out_body":    "#1E2E33",
+    "bubble_out_body_bd": "#2C4A51",
+    "badge_out_bg":       "#2A474E",
+    "badge_out_fg":       "#9DD1D9",
+    "badge_out_bd":       "#476A71",
+    "bubble_in_bg":       "#223227",
+    "bubble_in_bd":       "#385442",
+    "bubble_in_acc":      "#7FBF98",
+    "bubble_in_body":     "#1F2D2D",
+    "bubble_in_body_bd":  "#2D4335",
+    "badge_in_bg":        "#2B4032",
+    "badge_in_fg":        "#A5D0AE",
+    "badge_in_bd":        "#4A6451",
+    "bubble_bnc_bg":      "#382727",
+    "bubble_bnc_bd":      "#624041",
+    "bubble_bnc_acc":     "#E58F93",
+    "bubble_bnc_body":    "#242A2D",
+    "bubble_bnc_body_bd": "#4D3334",
+    "badge_bnc_card_bg":  "#493132",
+    "badge_bnc_card_fg":  "#E8ABA2",
+    "badge_bnc_card_bd":  "#71504E",
+    "quote_bg":           "#172225",
+    "chip_bg":            "#223A40",
+    "chip_fg":            "#9DD1D9",
+    "chip_bd":            "#416066",
 }
 
 THEMES = {
-    "medium": MEDIUM_SLATE_THEME,
-    "dusk":   DUSK_SLATE_THEME,
+    "lavender_light": LAVENDER_LIGHT_THEME,
+    "lavender_dark":  LAVENDER_DARK_THEME,
+    "ocean_light":    OCEAN_LIGHT_THEME,
+    "ocean_dark":     OCEAN_DARK_THEME,
 }
 
 # Preserve compatibility with any caller passing legacy theme names
 _LEGACY_MAP = {
-    "medium":       "medium",
-    "professional": "medium",
-    "light":        "medium",
-    "dark":         "dusk",
-    "dusk":         "dusk",
+    "lavender_light": "lavender_light",
+    "lavender_dark":  "lavender_dark",
+    "ocean_light":    "ocean_light",
+    "ocean_dark":     "ocean_dark",
+    "medium":         "ocean_light",
+    "professional":   "ocean_light",
+    "light":          "ocean_light",
+    "dusk":           "ocean_dark",
+    "dark":           "ocean_dark",
 }
 
 
@@ -529,15 +744,34 @@ QLabel#topBarTitle{{
     font-weight: 700;
 }}
 
-QLabel#toastBanner{{
+QPushButton#toastBanner{{
+    background: transparent;
+    border: none;
     color: {c["success"]};
     font-weight: 600;
-    font-size: 13px;
-    margin-right: 8px;
+    font-size: 12.5px;
+    padding: 4px 10px;
+    border-radius: 8px;
 }}
 
-QLabel#toastBanner[toastState="err"]{{
+QPushButton#toastBanner[hasMail="true"]{{
+    background: {c["status_ok_bg"]};
+    color: {c["status_ok_fg"]};
+    border: 1px solid {c["status_ok_bd"]};
+}}
+
+QPushButton#toastBanner[hasMail="true"]:hover{{
+    border-color: {c["accent"]};
+}}
+
+QPushButton#toastBanner[toastState="err"]{{
     color: {c["danger"]};
+}}
+
+QPushButton#toastBanner[toastState="err"][hasMail="true"]{{
+    background: {c["status_err_bg"]};
+    color: {c["status_err_fg"]};
+    border: 1px solid {c["status_err_bd"]};
 }}
 
 QFrame#statusDot{{
@@ -1154,12 +1388,19 @@ def _build_palette(c: dict) -> QPalette:
 
 
 class ThemeManager:
-    _current_theme = "medium"
+    _current_theme = "ocean_light"
 
     @classmethod
     def normalize_theme_name(cls, name: str | None) -> str:
-        key = (name or "medium").strip().lower()
-        return _LEGACY_MAP.get(key, "medium")
+        key = (name or "ocean_light").strip().lower()
+        return _LEGACY_MAP.get(key, "ocean_light")
+
+    @classmethod
+    def split_theme_name(cls, name: str | None) -> tuple[str, str]:
+        """Return (family, mode) where family in ('lavender','ocean') and mode in ('light','dark')."""
+        norm = cls.normalize_theme_name(name)
+        family, _, mode = norm.partition("_")
+        return (family or "ocean"), (mode or "light")
 
     @classmethod
     def get_current_theme_name(cls) -> str:
@@ -1168,21 +1409,21 @@ class ThemeManager:
     @classmethod
     def get_theme(cls, name: str | None = None) -> dict:
         key = cls.normalize_theme_name(name) if name else cls._current_theme
-        return THEMES.get(key, MEDIUM_SLATE_THEME)
+        return THEMES.get(key, OCEAN_LIGHT_THEME)
 
     @classmethod
-    def apply_theme(cls, app, theme_name: str = "medium"):
+    def apply_theme(cls, app, theme_name: str = "ocean_light"):
         key = cls.normalize_theme_name(theme_name)
         cls._current_theme = key
-        theme = THEMES.get(key, MEDIUM_SLATE_THEME)
+        theme = THEMES.get(key, OCEAN_LIGHT_THEME)
         if app is not None:
             app.setPalette(_build_palette(theme))
             app.setStyleSheet(build_qss(theme))
 
 
-def get_theme(name: str = "medium") -> dict:
+def get_theme(name: str = "ocean_light") -> dict:
     return ThemeManager.get_theme(name)
 
 
-def apply_theme(app, theme_name: str = "medium"):
+def apply_theme(app, theme_name: str = "ocean_light"):
     ThemeManager.apply_theme(app, theme_name)
