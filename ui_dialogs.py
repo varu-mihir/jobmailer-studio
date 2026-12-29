@@ -274,7 +274,7 @@ class BulkPreviewDialog(QDialog):
         cancel_b.clicked.connect(self.reject)
         act_row.addWidget(cancel_b)
 
-        self.confirm_btn = QPushButton("Confirm & Send", self)
+        self.confirm_btn = QPushButton("Confirm && Send", self)
         self.confirm_btn.setProperty("class", "btnPrimary")
         self.confirm_btn.clicked.connect(self.accept)
         act_row.addWidget(self.confirm_btn)

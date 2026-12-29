@@ -7,11 +7,11 @@
 <h1>JobMailer Studio</h1>
 
 <p>
-  <strong>A fast, local-first Windows desktop app for personalized job outreach, real-time Gmail reply tracking, and styled Excel reporting.</strong>
+  <strong>A fast, 100% local-first Windows desktop app for personalized 1-to-1 job outreach, intelligent Gmail reply &amp; pipeline tracking, and formula-safe Excel reporting.</strong>
 </p>
 
 <p>
-  Built for job seekers — no coding skills required to download, set up, and use.
+  Built for job seekers — zero cloud telemetry, zero AI dependencies, and zero coding skills required.
 </p>
 
 <p>
@@ -29,6 +29,7 @@
   <img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.11+" />
   <img src="https://img.shields.io/badge/UI-PySide6_(Qt)-41CD52?style=flat-square&logo=qt&logoColor=white" alt="PySide6" />
   <img src="https://img.shields.io/badge/Export-.XLSX_Reports-217346?style=flat-square&logo=microsoftexcel&logoColor=white" alt="Excel Export" />
+  <img src="https://img.shields.io/badge/Credentials-Windows_Credential_Manager-0F766E?style=flat-square&logo=windows&logoColor=white" alt="Credential Manager" />
   <img src="https://img.shields.io/badge/Storage-100%25_Local_SQLite-003B57?style=flat-square&logo=sqlite&logoColor=white" alt="Local SQLite" />
 </p>
 
@@ -41,11 +42,11 @@
 <p>
   <a href="#quick-download-no-coding-required">Download .EXE</a>
   &nbsp;&middot;&nbsp;
-  <a href="#screenshots--ui-showcase">Screenshots</a>
+  <a href="#ui-showcase-v2101">UI Showcase</a>
+  &nbsp;&middot;&nbsp;
+  <a href="#standard-operating-procedures-sops">SOP Guide</a>
   &nbsp;&middot;&nbsp;
   <a href="#features-at-a-glance">Features</a>
-  &nbsp;&middot;&nbsp;
-  <a href="#step-by-step-user-guide">User Guide</a>
   &nbsp;&middot;&nbsp;
   <a href="#themes-navigation--shortcuts">Themes &amp; Shortcuts</a>
   &nbsp;&middot;&nbsp;
@@ -56,7 +57,7 @@
 
 <br />
 
-<img src="ui_images/01_dashboard_ocean_light.png" alt="JobMailer Studio Dashboard Preview" width="900" />
+<img src="ui_images/01_dashboard_ocean_light.png" alt="JobMailer Studio Dashboard Preview" width="920" />
 
 </div>
 
@@ -64,26 +65,26 @@
 
 ## Quick Download (No Coding Required)
 
-You **do not** need to install Python, Git, or clone this repository to use JobMailer Studio.
+You **do not** need Python, Git, or developer tools to run JobMailer Studio.
 
 | Option | Best For | Direct Link |
 | :--- | :--- | :--- |
-| **Latest Release `.exe`** | Everyone (always gets the newest version) | [**Download JobMailerStudio.exe**](https://github.com/varu-mihir/jobmailer-studio/releases/latest/download/JobMailerStudio.exe) |
-| **v2.1.01 Release `.exe`** | Specific pinned version (`v2.1.01`) | [**Download v2.1.01 .exe**](https://github.com/varu-mihir/jobmailer-studio/releases/download/v2.1.01/JobMailerStudio.exe) |
-| **Release History** | Viewing release notes & older builds | [**Open GitHub Releases**](https://github.com/varu-mihir/jobmailer-studio/releases) |
+| **Latest Release `.exe`** | Everyone (always downloads the newest build) | [**Download JobMailerStudio.exe**](https://github.com/varu-mihir/jobmailer-studio/releases/latest/download/JobMailerStudio.exe) |
+| **v2.1.01 Release `.exe`** | Specific pinned release (`v2.1.01`) | [**Download v2.1.01 .exe**](https://github.com/varu-mihir/jobmailer-studio/releases/download/v2.1.01/JobMailerStudio.exe) |
+| **Release History** | Release notes &amp; older versions | [**Open GitHub Releases**](https://github.com/varu-mihir/jobmailer-studio/releases) |
 
-### 3-Step Installation
+### 3-Step Quick Launch
 
 1. **Download** [`JobMailerStudio.exe`](https://github.com/varu-mihir/jobmailer-studio/releases/latest/download/JobMailerStudio.exe).
-2. **Place it in its own folder** (for example, `Documents\JobMailerStudio\JobMailerStudio.exe`).
-   - User application data (`jobmailer.db`, `.env`, `resumes\`, and pre-migration backups) is stored safely in `%APPDATA%\JobMailerStudio\`, while your Gmail App Password is protected in **Windows Credential Manager**.
-3. **Double-click `JobMailerStudio.exe`** to launch.
+2. **Place it anywhere tidy** (e.g., `Documents\JobMailerStudio\JobMailerStudio.exe`).
+   - User application data (`jobmailer.db`, `.env`, `resumes\`, and automatic pre-migration backups) lives safely in `%APPDATA%\JobMailerStudio\`, while your Gmail App Password is stored encrypted inside **Windows Credential Manager**.
+3. **Double-click `JobMailerStudio.exe`** to open.
 
 > [!NOTE]
-> **First-time Windows SmartScreen notice:** Because `JobMailerStudio.exe` is an unsigned indie desktop build, Windows may show *"Windows protected your PC"* on first launch. Click **More info** and then **Run anyway** to open the app.
+> **Windows SmartScreen notice:** Because `JobMailerStudio.exe` is an unsigned indie build, Windows may prompt *"Windows protected your PC"* on first launch. Click **More info** &rarr; **Run anyway**.
 
 > [!TIP]
-> **Already installed? Update from inside the app:** Open **Settings** &rarr; **Software Updates** &rarr; click **Check for Updates**. When a new version is available, click **Download & Install Update**.
+> **Checking for Updates:** Open **Settings &rarr; Software Updates &rarr; Check for Updates**. When signing keys are not configured, the updater opens the official GitHub Releases page safely instead of executing unverified binaries.
 
 ---
 
@@ -91,10 +92,10 @@ You **do not** need to install Python, Git, or clone this repository to use JobM
 
 ```mermaid
 flowchart LR
-    A["1. Connect Gmail<br/>(16-char App Password)"] --> B["2. Create Job Profile<br/>(Template + PDF Resume)"]
-    B --> C["3. Queue Contacts<br/>(Manual or CSV Import)"]
-    C --> D["4. Safe 1-to-1 Send<br/>(Duplicate Guard + Delay)"]
-    D --> E["5. Live Chat & Export<br/>(Reply Sync + .xlsx Report)"]
+    A["SOP 1 · Setup Gmail<br/>(Credential Manager)"] --> B["SOP 2 · Build Profile<br/>({role}, {company} + PDF)"]
+    B --> C["SOP 3 · Queue &amp; Preview<br/>(CSV Map, Limits &amp; Schedule)"]
+    C --> D["SOP 4 · Live Threads<br/>(Replies, OOO, DSN &amp; Pipeline)"]
+    D --> E["SOP 5 · Analytics &amp; Export<br/>(Human Reply Rate &amp; .XLSX)"]
 ```
 
 ---
@@ -103,203 +104,231 @@ flowchart LR
 
 | Module | What It Does |
 | :--- | :--- |
-| **Dashboard** | Displays total sent, delivered, bounced, genuine human reply rate (excluding bounces & OOO auto-replies), follow-up reminders, and profile/resume/time-trend analytics. |
-| **Bulk Mailer** | Sends **individual 1-to-1 emails** with `{hr_name}`, `{company}`, and `{role}` previews, daily send limits, configurable delays, pause/resume, scheduled batches, CSV header mapping preview, and Duplicate Guard. |
-| **Job Profiles** | Save reusable role templates with `{hr_name}`, `{company}`, and `{role}` placeholders, an auto-appended email signature, and an attached PDF resume. |
-| **Mail Threads** | Chat-style inbox synced incrementally via Gmail IMAP (`UIDVALIDITY` aware). Distinguishes genuine HR replies, Out-of-Office auto-replies, temporary 4xx delays, and permanent 5xx DSN bounces, plus 7-stage application pipeline & notes. |
-| **Excel Preview & Export** | Live filterable ledger (by Status, Stage, Profile, Read state, or Search). Double-click any row to open its thread, or export a formula-injection-safe `.xlsx` report (`Applications Ledger`). |
-| **Settings & Security** | Guided Google App Password setup, **Lavender Dusk** and **Ocean Breeze** themes (Light & Dark modes), configurable cooldown window (1–90 days), local-only **My Device Info**, and in-app updater. |
-| **User Guide** | Built-in interactive walkthrough inside the app with quick navigation buttons to every workspace. |
+| **Dashboard** | Shows total sent, delivered, bounced, **genuine human reply rate** (excluding bounces &amp; OOO auto-replies), due **Follow-up Reminders**, pipeline breakdown, **By Resume Version** rates, and 14-day trends. |
+| **Bulk Mailer** | Sends **individual 1-to-1 emails** with per-recipient rendered preview (`{hr_name}`, `{company}`, `{role}`), blank-placeholder warnings, daily quota cap, min/max send delay, batch scheduling (pause/resume/cancel), CSV header mapping, and intra-batch Duplicate Guard. |
+| **Job Profiles** | Reusable role templates with `{hr_name}`, `{company}`, and `{role}` tags, signature footer, and locally managed PDF resumes. |
+| **Mail Threads** | 3-pane conversation workspace with `UIDVALIDITY`-aware incremental Gmail IMAP sync, strict `Message-ID` / `In-Reply-To` / `References` matching, `Needs Review` queue, `5xx` DSN bounce detection, `Auto-Reply (OOO)` classification, 7-stage pipeline (`Applied` &rarr; `Offer` / `Rejected` / `Withdrawn` / `On Hold`), and persistent notes. |
+| **Excel Preview & Export** | Live filterable ledger (Status, Stage, Profile, Read state, Search). Double-click any row to jump to its conversation, or export formula-injection-safe `.xlsx` (`quotePrefix=True` for `=`, `+`, `-`, `@`) with XML sanitization. |
+| **Settings &amp; My Device Info** | Guided Gmail App Password setup, **Ocean Breeze** &amp; **Lavender Dusk** (Light/Dark modes), configurable daily limits/delays/reminders, opt-in Spam/Junk scan, **strictly local My Device Info**, and safe update checks. |
+| **User Guide** | Built-in visual quick-start guide inside the app with direct jump buttons to every workspace. |
 
 ---
 
-## Screenshots & UI Showcase
+## UI Showcase (v2.1.01)
 
-> Sample showcase populated with demo applications, multi-turn HR replies, bounce alerts, pinned contacts, and multiple job profiles.
+> Every screenshot below is rendered cleanly from the v2.1.01 workspace using synthetic sample contacts (`*.example`), demonstrating every page, dialog, and light/dark theme.
 
-### Core Workspace
+### Core Workspaces
 
 <table>
   <tr>
     <td width="50%" align="center">
-      <strong>Bulk Mailer &amp; Duplicate Guard</strong><br />
-      <sub>1-to-1 personalized outreach with cooldown protection</sub><br /><br />
-      <img src="ui_images/02_bulk_mailer.png" alt="Bulk Mailer" />
+      <strong>Dashboard — Analytics, Reminders &amp; Pipeline</strong><br />
+      <sub>Human reply rates, follow-up reminders, resume stats &amp; 14-day trend</sub><br /><br />
+      <img src="ui_images/01_dashboard_ocean_light.png" alt="Dashboard Analytics and Reminders" />
     </td>
+    <td width="50%" align="center">
+      <strong>Bulk Mailer — Daily Quota, Schedule &amp; Duplicate Guard</strong><br />
+      <sub>1-to-1 dispatch with CSV import, role tags &amp; cooldown protection</sub><br /><br />
+      <img src="ui_images/02_bulk_mailer.png" alt="Bulk Mailer Workspace" />
+    </td>
+  </tr>
+  <tr>
     <td width="50%" align="center">
       <strong>Job Profiles &amp; PDF Templates</strong><br />
-      <sub>Reusable role templates, signatures &amp; attached resumes</sub><br /><br />
+      <sub>Reusable subject/body placeholders, signature footer &amp; PDF resume</sub><br /><br />
       <img src="ui_images/03_job_profiles.png" alt="Job Profiles" />
     </td>
-  </tr>
-  <tr>
     <td width="50%" align="center">
-      <strong>Mail Threads — Live 3-Pane Chat</strong><br />
-      <sub>Multi-turn replies, unread counters, pins &amp; follow-ups</sub><br /><br />
+      <strong>Mail Threads — Pipeline Stage, Notes &amp; 3-Pane Chat</strong><br />
+      <sub>Threaded replies, Auto-Reply (OOO), Needs Review &amp; follow-up composer</sub><br /><br />
       <img src="ui_images/04_mail_threads_conversation.png" alt="Mail Threads Conversation" />
     </td>
+  </tr>
+  <tr>
     <td width="50%" align="center">
-      <strong>Bounce Detection &amp; Live Notifications</strong><br />
-      <sub>Automatic SMTP failure parsing &amp; clickable toast alerts</sub><br /><br />
+      <strong>DSN Bounce Detection &amp; Toast Alerts</strong><br />
+      <sub>Machine-readable 5xx bounce parsing &amp; clickable notification bar</sub><br /><br />
       <img src="ui_images/05_mail_threads_bounce_and_toast.png" alt="Bounce Detection and Toast" />
+    </td>
+    <td width="50%" align="center">
+      <strong>Excel Preview &amp; Formula-Safe .XLSX Export</strong><br />
+      <sub>Filter by status/profile/read, inspect Stage &amp; Notes, export clean .xlsx</sub><br /><br />
+      <img src="ui_images/06_excel_preview_export.png" alt="Excel Preview and Export" />
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <strong>Excel Preview &amp; Styled .XLSX Export</strong><br />
-      <sub>Live filterable ledger with color-coded status pills</sub><br /><br />
-      <img src="ui_images/06_excel_preview_export.png" alt="Excel Preview and Export" />
+      <strong>Settings — Credential Manager, Limits &amp; Local Device Info</strong><br />
+      <sub>Daily send caps, delays, optional Spam scan &amp; strictly local PC card</sub><br /><br />
+      <img src="ui_images/07_settings_and_security.png" alt="Settings and My Device Info" />
     </td>
     <td width="50%" align="center">
-      <strong>Settings, My Device Info &amp; Updates</strong><br />
-      <sub>App Password setup, local device details &amp; updater</sub><br /><br />
-      <img src="ui_images/07_settings_and_security.png" alt="Settings and Account Security" />
+      <strong>Built-in Interactive User Guide</strong><br />
+      <sub>5-step workflow cards, CSV formatting &amp; live status legend</sub><br /><br />
+      <img src="ui_images/08_user_guide.png" alt="Interactive User Guide" />
     </td>
   </tr>
 </table>
 
-### Themes, Modes &amp; Collapsible Sidebar
+### Safety Dialogs: Preview, CSV Mapping &amp; Scheduling
 
 <table>
   <tr>
     <td width="50%" align="center">
-      <strong>Ocean Breeze — Dark Mode</strong><br /><br />
+      <strong>Per-Recipient Final Email Preview</strong><br />
+      <sub>Verifies rendered placeholders, attachment &amp; warns on blank HR/role fields</sub><br /><br />
+      <img src="ui_images/14_bulk_email_preview_dialog.png" alt="Bulk Email Preview Dialog" />
+    </td>
+    <td width="50%" align="center">
+      <strong>CSV Column Mapping &amp; Row Preview</strong><br />
+      <sub>Accurate Company Name vs HR Name mapping before queuing contacts</sub><br /><br />
+      <img src="ui_images/15_csv_mapping_preview_dialog.png" alt="CSV Import Column Mapping Dialog" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <strong>Schedule Bulk Send Dialog</strong><br />
+      <sub>Queue batches for a local date &amp; time with pause/cancel support</sub><br /><br />
+      <img src="ui_images/16_schedule_batch_dialog.png" alt="Schedule Batch Dialog" />
+    </td>
+    <td width="50%" align="center">
+      <strong>Google App Password Setup Guide</strong><br />
+      <sub>Step-by-step modal for generating a 16-char Google App Password</sub><br /><br />
+      <img src="ui_images/13_google_app_password_guide.png" alt="Google App Password Modal" />
+    </td>
+  </tr>
+</table>
+
+### Themes, Collapsed Rail &amp; Local Device Card Detail
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <strong>Ocean Breeze — Dark Mode (Dashboard)</strong><br /><br />
       <img src="ui_images/09_dashboard_ocean_dark.png" alt="Ocean Breeze Dark Dashboard" />
     </td>
     <td width="50%" align="center">
-      <strong>Lavender Dusk — Light Mode</strong><br /><br />
+      <strong>Lavender Dusk — Light Mode (Mail Threads)</strong><br /><br />
       <img src="ui_images/10_mail_threads_lavender_light.png" alt="Lavender Dusk Light Threads" />
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <strong>Lavender Dusk — Dark Mode</strong><br /><br />
+      <strong>Lavender Dusk — Dark Mode (Dashboard)</strong><br /><br />
       <img src="ui_images/11_dashboard_lavender_dark.png" alt="Lavender Dusk Dark Dashboard" />
     </td>
     <td width="50%" align="center">
-      <strong>Collapsed Sidebar Mode</strong><br /><br />
+      <strong>Collapsed Sidebar — Dark Excel Ledger</strong><br /><br />
       <img src="ui_images/12_collapsed_sidebar_excel_dark.png" alt="Collapsed Sidebar Excel Ledger" />
     </td>
   </tr>
 </table>
 
 <details>
-<summary><strong>More Views: Built-in User Guide &amp; Google App Password Modal</strong></summary>
-
+<summary><strong>Expanded View: Settings &rarr; My Device Info (Local Only) &amp; Software Updates</strong></summary>
 <br />
-
-<table>
-  <tr>
-    <td width="62%" align="center">
-      <strong>Built-in Interactive User Guide</strong><br /><br />
-      <img src="ui_images/08_user_guide.png" alt="Interactive User Guide" />
-    </td>
-    <td width="38%" align="center">
-      <strong>Google App Password Guide</strong><br /><br />
-      <img src="ui_images/13_google_app_password_guide.png" alt="Google App Password Modal" />
-    </td>
-  </tr>
-</table>
-
+<p align="center">
+  <img src="ui_images/17_settings_device_info_and_updates.png" alt="Settings My Device Info Local Only and Updates" width="820" />
+</p>
 </details>
 
 ---
 
-## Step-by-Step User Guide
+## Standard Operating Procedures (SOPs)
 
-Even if you have never used a developer tool before, follow these 5 steps to send your first applications in under 5 minutes.
+Follow these 5 operational SOPs to run clean, trackable, rate-safe job outreach every day.
 
-### Step 1: Connect Your Gmail Account
+### SOP 1: Initial Setup &amp; Security Configuration
 
-Gmail blocks regular account passwords in desktop mail apps. Instead, Google provides a dedicated 16-character **App Password** that takes 2 minutes to generate:
+**Goal:** Connect Gmail securely without ever storing your App Password in plaintext.
 
-1. Open your Google Account Security page at **[myaccount.google.com/security](https://myaccount.google.com/security)** and make sure **2-Step Verification** is turned **ON**.
-2. Open **[myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords)** and sign in.
-3. Enter `JobMailer Studio` as the app name and click **Create**.
-4. Copy the 16-character code Google shows you (for example `abcd efgh ijkl mnop`).
-5. Inside JobMailer Studio, go to **Settings**:
-   - **Gmail Email Address:** Your full Gmail address (`yourname@gmail.com`).
-   - **Google App Password:** Paste the 16-character code (spaces or hyphens are stripped automatically).
-   - **Sender Display Name:** Your full name (shown to recruiters in their inbox).
-6. Click **Save & Connect Live**. Once connected, the top-right status pill turns green.
+1. Enable **2-Step Verification** in your Google Account ([myaccount.google.com/security](https://myaccount.google.com/security)).
+2. Generate a **16-character App Password** named `JobMailer Studio` at [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords).
+3. In JobMailer Studio, open **Settings**:
+   - Enter your **Gmail Email Address**, **16-character App Password**, and **Sender Display Name**.
+   - Click **Save &amp; Connect Live** — your password is saved in **Windows Credential Manager** (`JobMailerStudio.Gmail`), not plaintext `.env`.
+4. Under **Preferences**, verify safe defaults:
+   - **Daily Send Limit:** `40` (recommended `20–50/day` for healthy deliverability)
+   - **Min / Max Delay (sec):** `8`–`18` seconds random delay between emails
+   - **Duplicate Guard Cooldown:** `15` days
+   - **Reminder (days):** `5` days (keep **Pause follow-up reminders when OOO auto-reply received** checked)
 
 > [!IMPORTANT]
-> Never enter your normal Gmail login password in Settings — always use the 16-character Google App Password.
+> Never enter your regular Gmail password in Settings — Gmail requires a 16-character App Password for desktop SMTP/IMAP access.
 
 ---
 
-### Step 2: Create a Job Profile
+### SOP 2: Creating Role-Based Job Profiles &amp; Resumes
 
-A **Job Profile** stores everything for one job role so you do not have to retype emails or re-attach your resume each time.
+**Goal:** Standardize clean, variable-driven templates for each target job role.
 
-1. Open **Job Profiles** from the left sidebar and click **New profile**.
-2. Fill in the fields:
-   - **Profile name:** e.g. `Python Backend Developer`
-   - **Subject:** Supports `{company}` and `{hr_name}` (e.g. `Application for Python Developer at {company} - Alex`)
-   - **Body:** Write your cover note using `{hr_name}` and `{company}`. If an HR name is blank, it automatically defaults to `Hiring Manager`.
-   - **Signature:** Your closing name, phone number, and portfolio/LinkedIn links (automatically appended after `-- `).
-3. Click **Browse PDF** to attach your resume (copied safely into the local `resumes\` folder).
-4. Click **Save profile**.
-
----
-
-### Step 3: Send Applications Safely (Bulk Mailer)
-
-1. Open **Bulk Mailer** and select your **Job profile** on the left.
-2. Add recruiters on the right using either method:
-   - **Manual Quick Add:** Type `Email`, `HR Name`, and `Company`, then click **Add**.
-   - **CSV Import:** Click **Import CSV File** and choose any `.csv` file with columns like:
-
-```csv
-email,hr_name,company
-alice@acme.com,Alice,Acme Corp
-hr@novalabs.io,,Nova Labs
-```
-
-3. Review the **Duplicate check** column:
-   - `Ready` means you have not contacted this person for this role within your cooldown window.
-   - `Duplicate` means they are safely skipped unless you tick **Allow re-applying to existing contacts**.
-4. Click **Start Bulk Send (1-to-1 Safe Delivery)**. You can click **Stop** at any time.
-
-> [!TIP]
-> For best Gmail deliverability, keep daily outreach to roughly **20–50 targeted emails per day** rather than blasting hundreds at once.
+1. Open **Job Profiles** &rarr; click **New profile**.
+2. Set a descriptive **Profile name** (e.g. `Python Backend Developer`).
+3. Use supported template variables cleanly:
+   - `{hr_name}` — automatically falls back to `Hiring Manager` if blank (or can be edited per recipient in Preview).
+   - `{company}` — target company name.
+   - `{role}` — recipient-specific role (or defaults to your Profile name).
+4. Add a concise **Signature** footer and attach your **PDF Resume** via **Browse PDF** (copied safely into `%APPDATA%\JobMailerStudio\resumes\`).
+5. Click **Save profile**.
 
 ---
 
-### Step 4: Track Replies & Follow Up in Real Time
+### SOP 3: Preparing, Previewing &amp; Sending a Daily Batch
 
-Open **Mail Threads** to see every application organized like a messaging app:
+**Goal:** Verify every contact before dispatch so zero blank tags or accidental duplicates go out.
 
-| Status Badge | Meaning |
-| :--- | :--- |
-| **Sent** | Initial application delivered; waiting for HR reply. |
-| **HR Replied** | Recruiter replied — waiting for your response. |
-| **You Replied** | You sent a follow-up in the thread — waiting for HR's next reply. |
-| **Replied Back** | HR responded again after your follow-up. |
-| **Bounced** | Delivery failed (invalid or unreachable address); excluded from reply-rate stats. |
-
-- Click **Pin** on important threads to keep them docked in the left **PINNED IMPORTANT** panel.
-- Click **Mark Handled** once a conversation is resolved.
-- Type directly in the reply box at the bottom of any thread to send an in-thread follow-up (with an optional checkbox to re-attach your resume).
+1. Open **Bulk Mailer** and select the target **Job profile**.
+2. Queue contacts manually or via **Import CSV File**:
+   - In **CSV Import Preview**, verify **Company Name** maps to `Company` and **HR Name** maps to `HR Name`, and inspect the first sample rows.
+3. Inspect the **Duplicate check** column and **Daily quota** counter (`e.g. Daily quota: 1/40 sent today`).
+   - Same-email duplicates inside one batch are **always** blocked, even if cooldown override is enabled.
+4. Choose how to run the batch:
+   - **Immediate Safe Send:** Click **Preview &amp; Start Bulk Send** to inspect each rendered email cleanly, fix or skip blank `{hr_name}` / `{company}` rows, and start dispatch (use **Pause / Resume** or **Stop** anytime).
+   - **Scheduled Batch:** Click **Schedule** to pick a future local date/time. Keep **Settings** daily limits active; missed batches while the app was closed prompt you for review on next startup rather than sending blindly.
 
 ---
 
-### Step 5: Filter & Export to Excel
+### SOP 4: Triaging Live Replies, OOO, Bounces &amp; Pipeline Stages
 
-1. Open **Excel Preview & Export**.
-2. Filter by **Status**, **Profile**, **Read State**, or type keywords into **Search ledger...**.
-3. **Double-click any row** to jump directly to that conversation in Mail Threads.
-4. Click **Export to Excel** to save a styled `.xlsx` spreadsheet (`Applications Ledger`) with frozen headers, auto-filters, and color-coded status cells.
+**Goal:** Keep conversations organized and metrics accurate.
+
+1. Open **Mail Threads** — live IMAP sync checks incrementally using `UIDVALIDITY` and `last_uid`, with automatic reconnect backoff if internet drops.
+2. Thread badges automatically separate real engagement from noise:
+
+| Badge | Classification | Effect on Human Reply Rate &amp; Reminders |
+| :--- | :--- | :--- |
+| **Sent** | Application sent cleanly | Eligible for reminder after N days |
+| **HR Replied** | Genuine human reply (matched via `Message-ID` / `In-Reply-To` / `References`) | Counted in human reply rate; stops follow-up reminder |
+| **You Replied** | Follow-up sent from within Mail Threads | Awaits next HR reply |
+| **Replied Back** | HR replied again after your follow-up | Counted in human reply rate |
+| **Auto-Reply (OOO)** | Detected via `Auto-Submitted` / OOO phrases | **Excluded** from human reply rate; pauses reminders (configurable) |
+| **Delayed (4xx)** | Temporary SMTP deferral (`4.x.x` DSN) | Tracked cleanly without marking permanent bounce |
+| **Bounced (5xx)** | Recognized daemon sender + permanent `5.x.x` DSN failure | **Excluded** from reply rate &amp; effective sent count |
+
+3. If any incoming message is ambiguous (e.g. portal notifications or altered subject), inspect **Needs Review** to link it to a thread or dismiss it.
+4. Update the thread's **Stage** (`Applied`, `HR Replied`, `Interview`, `Offer`, `Rejected`, `Withdrawn`, `On Hold`) and save **Notes** right above the conversation cards.
+5. *(Optional)* Enable **Scan selected Spam/Junk folder** in **Settings** if recruiters occasionally land in `[Gmail]/Spam`.
 
 ---
 
-## Themes, Navigation & Shortcuts
+### SOP 5: Reviewing Analytics, Exporting Excel &amp; Local Privacy
 
-Customize the workspace anytime in **Settings &rarr; Appearance Theme & Mode**:
+**Goal:** Track which profile/resume converts best and archive clean reports.
+
+1. On **Dashboard**, review **Follow-up reminders**, **Application pipeline** counts, **Reply analytics** by Profile, **By resume version**, and recent day activity (filtered by `All time`, `Last 7 days`, or `Last 30 days`).
+2. On **Excel Preview &amp; Export**, filter by Status, Profile, Read State, or keyword and click **Export to Excel** to create a styled `.xlsx` report containing **Stage** and **Notes** columns with formula-injection (`=`, `+`, `-`, `@`, `\t`, `\r`) and XML control-character safety.
+3. In **Settings &rarr; My Device Info**, verify local PC status (**100% local-only**). Public IP &amp; approximate location lookup stays disabled unless you explicitly enable the read-only lookup checkbox, and zero device data is ever uploaded or saved.
+
+---
+
+## Themes, Navigation &amp; Shortcuts
+
+Customize the workspace anytime in **Settings &rarr; Appearance Theme &amp; Mode**:
 
 - **Theme Families:** `Ocean Breeze` (default) or `Lavender Dusk`
 - **Color Modes:** `Light Mode` or `Dark Mode`
-- **Collapsible Sidebar:** Click the menu icon next to the app title to collapse or expand the navigation rail (unread reply badges stay visible in both states).
+- **Collapsible Sidebar:** Click the menu icon next to the app title to collapse or expand the navigation rail (unread reply badges remain visible in both states).
 
 | Shortcut | Action |
 | :--- | :--- |
@@ -309,26 +338,23 @@ Customize the workspace anytime in **Settings &rarr; Appearance Theme & Mode**:
 
 ---
 
-## Privacy & Local-First Storage
+## Privacy &amp; Local-First Storage
 
-- **Your data stays on your PC:** Application history (`jobmailer.db`), resumes (`resumes\`), and configuration (`.env`) are stored locally in your per-user `%APPDATA%\JobMailerStudio\` folder (with safe migration from older portable folders). Gmail App Passwords are stored in **Windows Credential Manager** (`keyring`), never plaintext in `.env`.
-- **No external mail server:** JobMailer Studio connects directly from your PC to Gmail (`smtp.gmail.com:465` and `imap.gmail.com`).
-- **No external mail or tracking server:** JobMailer Studio connects directly from your PC to Gmail (`smtp.gmail.com:465` and `imap.gmail.com`). Device information in **Settings -> My Device Info** stays strictly local (with optional read-only public IP lookup that never uploads or saves device data). See [SECURITY.md](SECURITY.md).
+- **Your data stays on your PC:** Application history (`jobmailer.db`), resumes (`resumes\`), backups (`backups\`), and preferences (`.env`) reside in `%APPDATA%\JobMailerStudio\` (with non-destructive migration from older portable folders). Your Gmail App Password is protected in **Windows Credential Manager** (`keyring`).
+- **No external mail, AI, or tracking servers:** JobMailer Studio communicates directly with Gmail (`smtp.gmail.com:465` and `imap.gmail.com`). There is zero AI SDK integration and zero Firebase or cloud telemetry. **Settings &rarr; My Device Info** computes PC details locally in memory (optional read-only public IP check is off by default and never saved). See [SECURITY.md](SECURITY.md).
 
 ---
 
 ## Run or Build from Source (Optional)
 
-> This section is only for developers or anyone who wants to inspect the Python code or build a custom `.exe`. Regular users can skip this and use the [direct `.exe` download](#quick-download-no-coding-required).
+> Developers or power users can inspect the Python source, run automated tests, or build a standalone Windows executable locally.
 
 ### Prerequisites
 
 - **Windows 10 or 11**
-- **Python 3.11+** ([python.org/downloads](https://www.python.org/downloads/) — tick **"Add Python to PATH"** during installation)
+- **Python 3.11+** ([python.org/downloads](https://www.python.org/downloads/) — tick **"Add Python to PATH"**)
 
 ### Option A: Run Directly with Python
-
-Open **PowerShell** in the project folder and run:
 
 ```powershell
 git clone https://github.com/varu-mihir/jobmailer-studio.git
@@ -342,120 +368,106 @@ python main.py
 ```
 
 <details>
-<summary>If PowerShell blocks Activate.ps1 with an execution policy error</summary>
-
-Run this once for the current PowerShell window, then activate again:
+<summary>Run the Automated Test Suite (38 tests)</summary>
 
 ```powershell
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned
-.\.venv\Scripts\Activate.ps1
+pip install -r requirements-dev.txt
+$env:QT_QPA_PLATFORM = "offscreen"
+python -m pytest -v
 ```
 
 </details>
 
 ### Option B: Build `JobMailerStudio.exe` in One Click
 
-Double-click **`build_exe.bat`** (or run `build_exe.bat` in a terminal). The build script automatically:
+Run **`build_exe.bat`** (or double-click it):
 
-1. Verifies Python is installed on `PATH`.
-2. Creates an isolated virtual environment (`build_venv`).
-3. Installs dependencies from `requirements.txt` plus `pyinstaller`.
-4. Bundles `main.py`, `app_icon.ico`, `manifest.json`, and `version_info.txt` using `--onefile --noconsole --noupx` to minimize antivirus false positives.
-5. Runs a local Windows Defender CLI scan (if available) and prints the SHA-256 checksum.
-6. Outputs the standalone executable to **`dist\JobMailerStudio.exe`**.
+1. Verifies Python on `PATH` and creates `build_venv`.
+2. Installs pinned dependencies (`requirements.txt`) plus `pyinstaller`.
+3. Bundles `main.py`, `app_icon.ico`, `manifest.json`, and `version_info.txt` using `--onefile --noconsole --noupx` without packaging `.env`, `.db`, or `resumes/`.
+4. Outputs the standalone executable to **`dist\JobMailerStudio.exe`** with SHA-256 checksum.
 
 <details>
 <summary>Dependencies &amp; Repository Structure</summary>
 
-**Dependencies (`requirements.txt`):**
-- `PySide6==6.12.1` — Native Qt desktop interface and SVG icon rendering
-- `IMAPClient==5.0.0` — Live Gmail IMAP sync and DSN bounce detection
-- `openpyxl==3.1.5` — Styled `.xlsx` Excel ledger export with formula-injection protection
-- `python-dotenv==1.2.5` — Local `.env` settings persistence
-- `requests==2.34.2` — Update manifest and optional read-only public IP lookup client
+**Production Dependencies (`requirements.txt`):**
+- `PySide6==6.12.1` — Native Qt desktop UI and vector icon rendering
+- `IMAPClient==5.0.0` — Live incremental Gmail IMAP sync &amp; DSN parsing
+- `openpyxl==3.1.5` — Styled `.xlsx` Excel export with formula-injection protection
+- `python-dotenv==1.2.5` — Local `.env` settings handling
+- `requests==2.34.2` — HTTPS release manifest &amp; optional read-only public IP check
 - `keyring==25.7.0` — Windows Credential Manager storage for Gmail App Passwords
-- `cryptography==51.0.1` — Ed25519 signature verification for release updates
+- `cryptography==51.0.1` — Ed25519 signature verification for signed release manifests
 
 **Repository Files:**
 
 ```text
 jobmailer-studio/
-├── main.py             # App entry point, navigation, tray, and scheduled batches
-├── ui_windows.py       # Main workspace pages (Dashboard, Bulk Mailer, Profiles, Threads, Excel, Settings)
-├── ui_dialogs.py       # Reusable widgets, Previews, Schedule & CSV dialogs, User Guide
+├── main.py             # App entry point, navigation, tray &amp; scheduled batch timer
+├── ui_windows.py       # Workspace pages (Dashboard, Bulk Mailer, Profiles, Threads, Excel, Settings)
+├── ui_dialogs.py       # Shared widgets, Preview/CSV/Schedule dialogs &amp; User Guide
 ├── paths.py            # Per-user AppData paths and safe legacy data migration
 ├── config.py           # Centralized .env settings and Windows Credential Manager keyring
-├── database.py         # Versioned SQLite schema, migrations, duplicate guard, pipeline, analytics
-├── mailer.py           # Gmail SMTP SSL sender with Message-ID & In-Reply-To threading
-├── live_sync.py        # Incremental IMAP sync (UIDVALIDITY), DSN bounce & OOO detection
-├── excel_manager.py    # Safe .xlsx exporter and normalized CSV header mapper
-├── styles.py           # Lavender Dusk & Ocean Breeze themes (Light & Dark)
+├── database.py         # Versioned SQLite schema, duplicate guard, pipeline, reminders &amp; analytics
+├── mailer.py           # Gmail SMTP SSL sender with Message-ID &amp; In-Reply-To headers
+├── live_sync.py        # Incremental IMAP sync (UIDVALIDITY), DSN bounce &amp; OOO detection
+├── excel_manager.py    # Formula-safe .xlsx exporter and normalized CSV header mapper
+├── styles.py           # Ocean Breeze &amp; Lavender Dusk themes (Light &amp; Dark)
 ├── icons.py            # Custom vector SVG icon engine
 ├── updater.py          # SHA-256 + Ed25519 verified updater (opens Releases page until signed)
-├── device_info.py      # Strictly local PC details & optional non-persisted Public IP lookup
-├── tests/              # Isolated pytest & Qt offscreen test suite
-├── .github/workflows/  # CI & Windows PyInstaller build workflow
+├── device_info.py      # Strictly local PC details &amp; optional non-persisted Public IP lookup
+├── tests/              # Isolated pytest &amp; Qt offscreen test suite
+├── ui_images/          # Showcase screenshots for v2.1.01 UI &amp; dialogs
+├── .github/workflows/  # GitHub Actions CI &amp; Windows PyInstaller build workflow
 ├── build_exe.bat       # One-click standalone Windows .exe builder
 ├── manifest.json       # Release metadata read by the in-app updater
 ├── version_info.txt    # Windows executable metadata embedded into JobMailerStudio.exe
 ├── app_icon.ico        # Application window, taskbar, and .exe icon
 ├── requirements.txt    # Pinned production dependencies
 ├── requirements-dev.txt# Pinned test/lint dependencies
-├── SECURITY.md         # Security architecture & threat model
+├── SECURITY.md         # Security architecture &amp; threat model
 └── CHANGELOG.md        # Release changelog
 ```
 
 </details>
 
-<details>
-<summary>For Maintainers: Publishing a New .EXE Release</summary>
-
-1. Bump `APP_VERSION` in `main.py` and `updater.py`, plus `filevers`/`prodvers`/`FileVersion`/`ProductVersion` in `version_info.txt`.
-2. Run `build_exe.bat` to generate `dist\JobMailerStudio.exe`.
-3. Create a new GitHub Release (for example tag `v2.2.0`) and upload `JobMailerStudio.exe` as a release asset.
-4. Update `manifest.json` (`version`, `notes`, and `download_url`) on the `main` branch so existing users get notified via **Settings &rarr; Check for Updates** and the README's **Latest Release** button automatically points to the new `.exe`.
-
-</details>
-
 ---
 
-## Troubleshooting & FAQ
+## Troubleshooting &amp; FAQ
 
 <details>
 <summary><strong>1. "Authentication failed. Check your App Password."</strong></summary>
 
-- Make sure you are using a **16-character Google App Password**, not your regular Gmail password.
-- Confirm **2-Step Verification** is enabled on the Google account before generating the App Password.
-- Confirm you copied all 16 characters accurately and entered the matching Gmail address.
+- Make sure you entered a **16-character Google App Password**, not your normal Gmail password.
+- Confirm **2-Step Verification** is ON in your Google Account before creating an App Password.
+- Verify both the Gmail address and all 16 characters match cleanly.
 
 </details>
 
 <details>
 <summary><strong>2. Windows SmartScreen shows "Windows protected your PC"</strong></summary>
 
-- This appears for new unsigned `.exe` files downloaded from the internet.
+- This is normal for new unsigned indie Windows `.exe` downloads.
 - Click **More info** &rarr; **Run anyway**.
-- If you build the `.exe` yourself using `build_exe.bat`, you can also submit `dist\JobMailerStudio.exe` to [Microsoft Security Intelligence](https://www.microsoft.com/en-us/wdsi/filesubmission) to help build reputation over time.
 
 </details>
 
 <details>
 <summary><strong>3. Where are my emails, database, and resumes saved?</strong></summary>
 
-- Everything is stored under `%APPDATA%\JobMailerStudio\` (with your Gmail App Password stored in Windows Credential Manager):
+- All user data lives under `%APPDATA%\JobMailerStudio\` (with your Gmail App Password stored in Windows Credential Manager):
   - `jobmailer.db` — Sent emails, threads, pipeline stages, schedules, and profiles
-  - `.env` — Preferences, theme, cooldown, daily limits, and opt-in settings
+  - `.env` — Preferences, theme, cooldown, daily limits, and opt-in Spam folder choice
   - `resumes\` — Attached PDF resumes
   - `backups\` — Automatic pre-migration database and config backups
-- **Backup tip:** Copy `%APPDATA%\JobMailerStudio\` before moving to a new PC.
 
 </details>
 
 <details>
 <summary><strong>4. Why does Duplicate Guard skip a contact?</strong></summary>
 
-- Duplicate Guard prevents sending repeated applications to the same HR email for the same profile or within your cooldown window (default: 15 days).
-- You can adjust the window (1–90 days) in **Settings**, or check **Allow re-applying to existing contacts** in **Bulk Mailer** for a one-time override.
+- Duplicate Guard prevents repeated emails to the same HR address within your cooldown window (default: `15` days) and always blocks duplicate rows within the same batch.
+- Adjust the cooldown window (`1–90` days) in **Settings**, or tick **Allow re-applying to existing contacts** in **Bulk Mailer** for prior contacts outside the current batch.
 
 </details>
 
