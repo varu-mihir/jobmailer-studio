@@ -61,30 +61,69 @@ def _email_hash(email_addr: str) -> str:
 
 
 def _local_device_entry(device_id: str, app_version: str) -> dict:
+    pc_name = socket.gethostname()
     return {
         "device_id": device_id,
-        "device_label": f"{socket.gethostname()} ({platform.system()})",
+        "device_name": pc_name,
+        "device_label": f"{pc_name} ({platform.system()})",
         "os": platform.system(),
+        "ip": "",
+        "location": "",
         "app_version": app_version,
         "last_seen": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "is_current": True,
     }
 
 
+def _fetch_geo_info() -> tuple[str, str]:
+    """Best-effort public IP & approximate city/region/country lookup."""
+    try:
+        import requests
+    except ImportError:
+        return "", ""
+
+    for url, keys in (
+        ("https://ipwho.is/", ("ip", "city", "region", "country")),
+        ("https://ipapi.co/json/", ("ip", "city", "region", "country_name")),
+    ):
+        try:
+            resp = requests.get(url, timeout=3)
+            if not resp.ok:
+                continue
+            data = resp.json()
+            if url.startswith("https://ipwho.is/") and data.get("success") is False:
+                continue
+            ip = str(data.get(keys[0], "") or "").strip()
+            parts = [str(data.get(k, "") or "").strip() for k in keys[1:]]
+            loc = ", ".join(p for p in parts if p)
+            if ip or loc:
+                return ip, loc
+        except Exception:
+            continue
+    return "", ""
+
+
 class _SyncDevicesWorker(QThread):
     devices_ready = Signal(list)
 
-    def __init__(self, telemetry_url: str, device_id: str, app_version: str, email_addr: str, parent=None):
+    def __init__(self, telemetry_url: str, device_id: str, app_version: str, email_addr: str, cached_geo: tuple[str, str] = ("", ""), parent=None):
         super().__init__(parent)
         self.telemetry_url = telemetry_url
         self.device_id = device_id
         self.app_version = app_version
         self.email_addr = email_addr
+        self.cached_geo = cached_geo
 
     def run(self):
         now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
         local_entry = _local_device_entry(self.device_id, self.app_version)
         local_entry["last_seen"] = now_iso
+
+        ip, loc = self.cached_geo
+        if not ip and not loc:
+            ip, loc = _fetch_geo_info()
+        local_entry["ip"] = ip
+        local_entry["location"] = loc
 
         if not self.telemetry_url:
             self.devices_ready.emit([local_entry] if self.email_addr else [])
@@ -93,7 +132,7 @@ class _SyncDevicesWorker(QThread):
         try:
             import requests
 
-            # 1. Anonymous aggregate install ping (no hostname, no email, no personal info)
+            # 1. Anonymous aggregate install ping (no hostname, no email, no IP/location)
             install_payload = {
                 "os": platform.system(),
                 "app_version": self.app_version,
@@ -112,8 +151,11 @@ class _SyncDevicesWorker(QThread):
                 return
 
             device_payload = {
+                "device_name": local_entry["device_name"],
                 "device_label": local_entry["device_label"],
                 "os": platform.system(),
+                "ip": ip,
+                "location": loc,
                 "app_version": self.app_version,
                 "last_seen": now_iso,
             }
@@ -132,10 +174,14 @@ class _SyncDevicesWorker(QThread):
                 for dev_id, info in resp.json().items():
                     if not isinstance(info, dict):
                         continue
+                    pc_name = info.get("device_name") or info.get("device_label", "Unknown Device")
                     devices.append({
                         "device_id": dev_id,
-                        "device_label": info.get("device_label", "Unknown Device"),
+                        "device_name": pc_name,
+                        "device_label": info.get("device_label", pc_name),
                         "os": info.get("os", ""),
+                        "ip": info.get("ip", ""),
+                        "location": info.get("location", ""),
                         "app_version": info.get("app_version", ""),
                         "last_seen": info.get("last_seen", ""),
                         "is_current": (dev_id == self.device_id),
@@ -163,10 +209,18 @@ class DeviceStats(QObject):
         self.opt_in = opt_in
         self.email_addr = ""
         self.device_id = _get_or_create_device_id()
+        self._cached_geo: tuple[str, str] = ("", "")
         self._thread = None
 
     def set_account(self, email_addr: str):
         self.email_addr = (email_addr or "").strip().lower()
+
+    def _on_devices_ready(self, devices: list):
+        for d in devices:
+            if d.get("is_current") and (d.get("ip") or d.get("location")):
+                self._cached_geo = (d.get("ip", ""), d.get("location", ""))
+                break
+        self.devices_loaded.emit(devices)
 
     def ping_async(self):
         if self._thread and self._thread.isRunning():
@@ -177,9 +231,10 @@ class DeviceStats(QObject):
             device_id=self.device_id,
             app_version=self.app_version,
             email_addr=self.email_addr,
+            cached_geo=self._cached_geo,
             parent=self,
         )
-        self._thread.devices_ready.connect(self.devices_loaded.emit)
+        self._thread.devices_ready.connect(self._on_devices_ready)
         self._thread.start()
 
     def stop(self):

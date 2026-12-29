@@ -2438,12 +2438,24 @@ class SettingsPage(QWidget):
 
             info_col = QVBoxLayout()
             info_col.setSpacing(2)
-            label_txt = dev.get("device_label", "Unknown Device")
+            label_txt = dev.get("device_label") or dev.get("device_name") or "Unknown Device"
             if dev.get("is_current"):
                 label_txt += "  (This PC)"
             name_lbl = QLabel(label_txt, row_card)
             name_lbl.setStyleSheet(f"border: none; background: transparent; font-size: 13px; font-weight: 600; color: {theme['text']};")
             info_col.addWidget(name_lbl)
+
+            loc = (dev.get("location") or "").strip()
+            ip = (dev.get("ip") or "").strip()
+            loc_parts = []
+            if loc:
+                loc_parts.append(f"Location: {loc}")
+            if ip:
+                loc_parts.append(f"IP: {ip}")
+            if loc_parts:
+                loc_lbl = QLabel("  •  ".join(loc_parts), row_card)
+                loc_lbl.setStyleSheet(f"border: none; background: transparent; font-size: 12px; color: {theme['text_sub']};")
+                info_col.addWidget(loc_lbl)
 
             last_seen = dev.get("last_seen", "")
             ver = dev.get("app_version", "")
