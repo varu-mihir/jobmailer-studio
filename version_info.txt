@@ -1,0 +1,38 @@
+# UTF-8
+#
+# Windows executable version metadata embedded into JobMailerStudio.exe.
+# Having complete ProductName, FileDescription, and Version info reduces
+# heuristic false positives and shows proper details in Windows Properties.
+
+VSVersionInfo(
+  ffi=FixedFileInfo(
+    filevers=(2, 1, 0, 0),
+    prodvers=(2, 1, 0, 0),
+    mask=0x3F,
+    flags=0x0,
+    OS=0x40004,
+    fileType=0x1,
+    subtype=0x0,
+    date=(0, 0)
+  ),
+  kids=[
+    StringFileInfo(
+      [
+        StringTable(
+          "040904B0",
+          [
+            StringStruct("CompanyName", "M_v"),
+            StringStruct("FileDescription", "JobMailer Studio - Job Application Mailer"),
+            StringStruct("FileVersion", "2.1.0.0"),
+            StringStruct("InternalName", "JobMailerStudio"),
+            StringStruct("LegalCopyright", "Copyright (c) 2026 M_v"),
+            StringStruct("OriginalFilename", "JobMailerStudio.exe"),
+            StringStruct("ProductName", "JobMailer Studio"),
+            StringStruct("ProductVersion", "2.1.0.0"),
+          ]
+        )
+      ]
+    ),
+    VarFileInfo([VarStruct("Translation", [1033, 1200])])
+  ]
+)
