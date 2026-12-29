@@ -1,0 +1,37 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.Python
+
+# Virtual environments
+venv/
+.venv/
+build_venv/
+env/
+
+# Build & distribution artifacts
+build/
+dist/
+*.spec
+
+# Secrets, local database, and personal files
+.env
+.env.local
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
+
+# Personal resumes and exported spreadsheets
+resumes/*
+!resumes/.gitkeep
+*.xlsx
+*.csv
+
+# IDE / OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
