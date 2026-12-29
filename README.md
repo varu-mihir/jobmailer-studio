@@ -1,187 +1,348 @@
-# JobMailer Studio - v2.1.0
+<div align="center">
 
-Created by M_v.
+<br />
 
-This README explains everything that changed in this update, and the
-one-time setup for the two optional features (auto-update, device count).
-Everything below was tested headlessly before this was packaged, including
-switching themes with real threaded mail data loaded.
+<img src="https://img.shields.io/badge/JobMailer_Studio-v2.1.0-0F766E?style=for-the-badge&logo=gmail&logoColor=white" alt="JobMailer Studio v2.1.0" />
 
----
+<h1>JobMailer Studio</h1>
 
-## 1. What was fixed
+<p>
+  <strong>A fast, local-first Windows desktop app for personalized job outreach, real-time Gmail reply tracking, and styled Excel reporting.</strong>
+</p>
 
-### The color "override" bug
-Some screens (the Settings page especially) never redrew their inline-colored
-widgets when you switched between Light/Dark - they kept using whatever
-color was baked in when they were first built. That's why colors looked
-mismatched after switching themes. `SettingsPage` was missing its
-`refresh_theme()` method entirely, and wasn't even in the list of pages the
-app re-themes. Both are fixed now, and I tested it by actually switching
-themes with live data loaded (mail threads, pinned items, etc.) to confirm
-nothing freezes on the old colors anymore.
+<p>
+  Built for job seekers — no coding skills required to download, set up, and use.
+</p>
 
-### The colors themselves
-Every color in both themes was redesigned by hand - no more generic
-blue-and-slate "AI SaaS" look. The new palette:
+<p>
+  <a href="https://github.com/varu-mihir/jobmailer-studio/releases/latest/download/JobMailerStudio.exe">
+    <img src="https://img.shields.io/badge/Download_Latest_.EXE-Windows_Desktop-115E59?style=for-the-badge&logo=windows&logoColor=white" alt="Download Latest .exe" />
+  </a>
+  &nbsp;
+  <a href="https://github.com/varu-mihir/jobmailer-studio/releases">
+    <img src="https://img.shields.io/badge/All_Releases-v2.1.0-334155?style=for-the-badge&logo=github&logoColor=white" alt="All Releases" />
+  </a>
+</p>
 
-- **Studio Paper** (light) - warm paper background, deep jade/teal accent
-- **Studio Ink** (dark) - warm charcoal background, same jade accent
+<p>
+  <img src="https://img.shields.io/badge/Platform-Windows_10_%2F_11-0078D4?style=flat-square&logo=windows11&logoColor=white" alt="Windows 10/11" />
+  <img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.11+" />
+  <img src="https://img.shields.io/badge/UI-PySide6_(Qt)-41CD52?style=flat-square&logo=qt&logoColor=white" alt="PySide6" />
+  <img src="https://img.shields.io/badge/Export-.XLSX_Reports-217346?style=flat-square&logo=microsoftexcel&logoColor=white" alt="Excel Export" />
+  <img src="https://img.shields.io/badge/Storage-100%25_Local_SQLite-003B57?style=flat-square&logo=sqlite&logoColor=white" alt="Local SQLite" />
+</p>
 
-Every other role (success green, warning amber, danger brick-red, the
-"indigo" stat color which is now a plum/violet) was redesigned too, keeping
-the same contrast relationships so everything stays readable.
+<p>
+  <a href="#quick-download-no-coding-required">Download .EXE</a>
+  &nbsp;&middot;&nbsp;
+  <a href="#step-by-step-user-guide">User Guide</a>
+  &nbsp;&middot;&nbsp;
+  <a href="#features-at-a-glance">Features</a>
+  &nbsp;&middot;&nbsp;
+  <a href="#run-or-build-from-source-optional">Run / Build from Source</a>
+  &nbsp;&middot;&nbsp;
+  <a href="#troubleshooting--faq">FAQ</a>
+</p>
 
-### Emojis -> real icons
-Every emoji in the codebase (checked with a script, zero remain) was
-replaced with a hand-built SVG icon from the new `icons.py` module - a
-proper icon system, not icon fonts or stock art. It renders crisp icons at
-any size and any theme color, used for:
-- the sidebar navigation
-- the top-bar connection status chip
-- every action button (Add, Import CSV, Clear, Send, Stop, Save, Delete,
-  Pin, Mark Handled, Export, Show/Hide password, Search box icon)
-- the pinned-item and thread-list status dots
-- the app's own window/taskbar/tray icon (`app_icon.ico`, generated from
-  the same icon set, not a stock image)
-
-### A real latent bug in Settings
-`_save_credentials` used to **overwrite the entire `.env` file** with only
-5 known lines. Any other setting you'd added by hand (or that a future
-feature added) would silently get wiped out on the next "Save" click. It
-now reads the existing file first and only updates the keys it knows
-about, keeping everything else intact.
-
-### Language
-Scanned for stray Hindi/Hinglish strings in the UI text - none were found;
-everything user-facing is English.
+</div>
 
 ---
 
-## 2. New features
+## Quick Download (No Coding Required)
 
-### "Created by M_v" + a small surprise
-Click the signature in the bottom-left of the sidebar for a little About
-dialog with a bounce animation. Nothing destructive, just a nice touch.
+You **do not** need to install Python, Git, or clone this repository to use JobMailer Studio.
 
-### Software Updates (Settings page)
-A "Check for Updates" button that:
-- only ever checks when you're online (fails silently otherwise, exactly
-  like before you had this feature - no annoying error popups)
-- never auto-installs anything - you always click "Download & Install"
-  yourself
-- is driven entirely by one small JSON file that **you** host (see setup
-  below) - there is no backend server to run or pay for
+| Option | Best For | Direct Link |
+| :--- | :--- | :--- |
+| **Latest Release `.exe`** | Everyone (always gets the newest version) | [**Download JobMailerStudio.exe**](https://github.com/varu-mihir/jobmailer-studio/releases/latest/download/JobMailerStudio.exe) |
+| **v2.1.0 Release `.exe`** | Specific pinned version (`v2.1.0`) | [**Download v2.1.0 .exe**](https://github.com/varu-mihir/jobmailer-studio/releases/download/v2.1.0/JobMailerStudio.exe) |
+| **Release History** | Viewing release notes & older builds | [**Open GitHub Releases**](https://github.com/varu-mihir/jobmailer-studio/releases) |
 
-**Setup (5 minutes, free, one-time):**
-1. Create a public GitHub repo (or use an existing one).
-2. Add a file called `manifest.json` to it:
-   ```json
-   {
-     "version": "2.2.0",
-     "notes": "Fixed CSV import and added auto-update.",
-     "download_url": "https://github.com/you/jobmailer/releases/download/v2.2.0/JobMailerStudio.exe",
-     "mandatory": false
-   }
-   ```
-3. Get its "raw" URL (click the file on GitHub, click "Raw", copy the URL -
-   looks like `https://raw.githubusercontent.com/you/jobmailer/main/manifest.json`).
-4. Set the environment variable `JOBMAILER_MANIFEST_URL` to that URL before
-   running the app, **or** edit the `MANIFEST_URL` line near the top of
-   `updater.py` directly before you build the exe.
-5. Whenever you ship a new build: bump `APP_VERSION` in `main.py` and
-   `updater.py`, upload the new exe as a GitHub Release asset, and update
-   `manifest.json`'s `version` + `download_url`. Everyone running the app
-   will see an "Update available" message next time they're online.
+### 3-Step Installation
 
-Until you set `JOBMAILER_MANIFEST_URL`, this feature does nothing and
-causes no errors - it's fully optional.
+1. **Download** [`JobMailerStudio.exe`](https://github.com/varu-mihir/jobmailer-studio/releases/latest/download/JobMailerStudio.exe).
+2. **Place it in its own folder** (for example, `Documents\JobMailerStudio\JobMailerStudio.exe`).
+   - The app automatically saves your database (`jobmailer.db`), Gmail settings (`.env`), and attached PDF resumes (`resumes\`) right inside that same folder.
+3. **Double-click `JobMailerStudio.exe`** to start.
 
-### Device count (Settings page -> "Usage & Privacy")
-A toggle (on by default, each user can switch it off) that lets the app
-tell you - and only you - how many different PCs are running it. What it
-sends, and nothing else:
-- a random ID generated once per PC (not a MAC address, not personal)
-- the PC's hostname (e.g. `MIHIR-LAPTOP`)
-- the app version and a last-seen timestamp
+> [!NOTE]
+> **First-time Windows SmartScreen notice:** Because `JobMailerStudio.exe` is an unsigned indie desktop build, Windows may show *"Windows protected your PC"* on first launch. Click **More info** and then **Run anyway** to open the app.
 
-**Setup (5 minutes, free, one-time):**
-1. Go to https://console.firebase.google.com -> Create a project.
-2. Build -> Realtime Database -> Create Database -> start in **test mode**.
-3. Copy the database URL at the top of the page.
-4. In your `.env` file, set:
-   ```
-   TELEMETRY_URL=https://your-project-default-rtdb.firebaseio.com
-   ```
-5. To see the count, open `<TELEMETRY_URL>/device_pings.json` in any
-   browser - it's a free "dashboard" with zero extra hosting, showing every
-   device's name and when it was last seen.
-
-Until `TELEMETRY_URL` is set, nothing is sent anywhere.
+> [!TIP]
+> **Already installed? Update from inside the app:** Open **Settings** -> **Software Updates** -> click **Check for Updates**. When a new version is available, click **Download & Install Update**.
 
 ---
 
-## 3. Building the .exe
+## Workflow Overview
 
-Run `build_exe.bat` (double-click it, or run it from a terminal in this
-folder). It will:
-1. Check for Python, create an isolated virtual environment (`build_venv`)
-2. Install dependencies
-3. Run PyInstaller with flags chosen to reduce antivirus false positives
-   (`--noupx`, a clean build, no bundled unrelated packages)
-4. Produce `dist\JobMailerStudio.exe` - a single file, no Python install
-   needed on the machine that runs it
-
-### About antivirus warnings (an honest answer, not a promise)
-You asked for Windows Defender to stop flagging this. Here's the real
-picture:
-
-- **What this build already does to help:** no UPX compression (the #1
-  trigger for false positives on PyInstaller apps), a clean dependency set,
-  a real custom icon instead of the default blank one, and a proper
-  version/product name baked into the exe.
-- **What it can't fully solve without cost:** the first time *any* new,
-  unsigned .exe runs on a Windows PC, SmartScreen can show "Windows
-  protected your PC" - this is Microsoft checking "has enough people run
-  this file before," not a virus detection. Two ways to actually remove
-  that warning:
-  1. **Code-signing certificate** (~$100-400/year from a vendor like
-     DigiCert or SSL.com) - this is the real fix; signed, reputable
-     publishers stop seeing the warning after a short reputation-building
-     period.
-  2. **Submit the exe to Microsoft** for analysis at
-     https://www.microsoft.com/en-us/wdsi/filesubmission - free, and over
-     time (and more users) this also reduces false flags, just slower and
-     less certain than signing.
-  
-  There's no code change that reliably makes this warning disappear for an
-  unsigned exe - anyone who tells you otherwise is overselling it. The
-  flags in `build_exe.bat` reduce *Defender's heuristic scan* flagging it
-  as malware, which is a different (and more fixable) problem from
-  SmartScreen's reputation check.
+```mermaid
+flowchart LR
+    A["1. Connect Gmail<br/>(16-char App Password)"] --> B["2. Create Job Profile<br/>(Template + PDF Resume)"]
+    B --> C["3. Queue Contacts<br/>(Manual or CSV Import)"]
+    C --> D["4. Safe 1-to-1 Send<br/>(Duplicate Guard + Delay)"]
+    D --> E["5. Live Chat & Export<br/>(Reply Sync + .xlsx Report)"]
+```
 
 ---
 
-## 4. Files changed / added
+## Features at a Glance
 
-| File | What changed |
-|---|---|
-| `styles.py` | Full color palette redesign (both themes), stale comments fixed |
-| `icons.py` | **New.** Hand-built SVG icon set + QIcon/QPixmap renderer |
-| `updater.py` | **New.** Auto-update checker |
-| `device_stats.py` | **New.** Anonymous device-count telemetry |
-| `main.py` | Icons wired in throughout, theme-refresh bug fixed, branded window/tray icon, About dialog, update/telemetry wiring |
-| `ui_windows.py` | All emoji removed, icons wired into buttons, `SettingsPage.refresh_theme()` added, Updates + Privacy sections added, `.env` overwrite bug fixed |
-| `build_exe.bat` | **New.** One-click Windows build script |
-| `app_icon.ico` | **New.** Generated from the app's own icon set |
-| `.env` | Your exposed Gmail app password was removed from this copy - **please rotate it in your Google Account, then re-enter the new one in Settings.** It was visible in plain text inside the zip you uploaded. |
+| Module | What It Does |
+| :--- | :--- |
+| **Dashboard** | Shows total sent, delivered, bounced, reply rate, unread replies, waiting threads, and per-profile reply performance. |
+| **Job Profiles** | Save reusable role templates with `{hr_name}` and `{company}` placeholders, an auto-appended email signature, and an attached PDF resume. |
+| **Bulk Mailer** | Sends **individual 1-to-1 emails** (never CC/BCC blasts) with a 3–5 second random anti-spam delay and an automatic **Duplicate Guard** (default 15-day cooldown). |
+| **Mail Threads** | Chat-style inbox synced live with Gmail (~1.5s pulse). Automatically detects replies and delivery bounces, supports pinning, handled status, and in-thread follow-ups. |
+| **Excel Preview & Export** | Live filterable table (by Status, Profile, Read state, or Search). Double-click any row to open its thread, or export a styled `.xlsx` ledger with frozen headers and status badges. |
+| **Settings & Security** | Guided Google App Password setup, **Lavender Dusk** and **Ocean Breeze** themes (Light & Dark modes), configurable cooldown window (1–90 days), active Login Devices viewer, and in-app updater. |
 
 ---
 
-## 5. One thing to do before you distribute this
+## Step-by-Step User Guide
 
-Rotate your Gmail App Password (Google Account -> Security -> App
-Passwords) since the old one was sitting in plain text inside the zip you
-sent over. Enter the new one through the app's own Settings page - that
-flow now correctly merges it with everything else in `.env` instead of
-wiping the file.
+Even if you have never used a developer tool before, follow these 5 steps to send your first applications in under 5 minutes.
+
+### Step 1: Connect Your Gmail Account
+
+Gmail blocks regular account passwords in desktop mail apps. Instead, Google provides a dedicated 16-character **App Password** that takes 2 minutes to generate:
+
+1. Open your Google Account Security page: **[myaccount.google.com/security](https://myaccount.google.com/security)** and make sure **2-Step Verification** is turned **ON**.
+2. Open **[myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords)** and sign in.
+3. Enter `JobMailer Studio` as the app name and click **Create**.
+4. Copy the 16-character code Google shows you (for example `abcd efgh ijkl mnop`).
+5. Inside JobMailer Studio, go to **Settings**:
+   - **Gmail Email Address:** Your full Gmail address (`yourname@gmail.com`).
+   - **Google App Password:** Paste the 16-character code (spaces or hyphens are cleaned automatically).
+   - **Sender Display Name:** Your full name (shown to recruiters in their inbox).
+6. Click **Save & Connect Live**. Once connected, the top-right status pill turns green.
+
+> [!IMPORTANT]
+> Never enter your normal Gmail login password in Settings — always use the 16-character Google App Password.
+
+---
+
+### Step 2: Create a Job Profile
+
+A **Job Profile** stores everything for one job role so you do not have to retype emails or re-attach your resume each time.
+
+1. Open **Job Profiles** from the left sidebar and click **New profile**.
+2. Fill in the fields:
+   - **Profile name:** e.g. `Python Backend Developer`
+   - **Subject:** Supports `{company}` and `{hr_name}` (e.g. `Application for Python Developer at {company} - Alex`)
+   - **Body:** Write your cover note using `{hr_name}` and `{company}`. If an HR name is blank, it automatically uses `Hiring Manager`.
+   - **Signature:** Your closing name, phone number, and portfolio/LinkedIn links (automatically appended after `-- `).
+3. Click **Browse PDF** to attach your resume (copied safely into the local `resumes\` folder).
+4. Click **Save profile**.
+
+---
+
+### Step 3: Send Applications Safely (Bulk Mailer)
+
+1. Open **Bulk Mailer** and select your **Job profile** on the left.
+2. Add recruiters on the right using either method:
+   - **Manual Quick Add:** Type `Email`, `HR Name`, and `Company`, then click **Add**.
+   - **CSV Import:** Click **Import CSV File** and choose any `.csv` file with columns like:
+
+```csv
+email,hr_name,company
+alice@acme.com,Alice,Acme Corp
+hr@novalabs.io,,Nova Labs
+```
+
+3. Review the **Duplicate check** column:
+   - `Ready` means you have not contacted this person for this role within your cooldown window.
+   - `Duplicate` means they are safely skipped unless you tick **Allow re-applying to existing contacts**.
+4. Click **Start Bulk Send (1-to-1 Safe Delivery)**. You can click **Stop** at any time.
+
+> [!TIP]
+> For best Gmail deliverability, keep daily outreach to roughly **20–50 targeted emails per day** rather than blasting hundreds at once.
+
+---
+
+### Step 4: Track Replies & Follow Up in Real Time
+
+Open **Mail Threads** to see every application organized like a messaging app:
+
+| Status Badge | Meaning |
+| :--- | :--- |
+| **Sent** | Initial application delivered; waiting for HR reply. |
+| **HR Replied** | Recruiter replied — waiting for your response. |
+| **You Replied** | You sent a follow-up in the thread — waiting for HR's next reply. |
+| **Replied Back** | HR responded again after your follow-up. |
+| **Bounced** | Delivery failed (invalid or unreachable address); excluded from reply-rate stats. |
+
+- Click **Pin** on important threads to keep them docked in the left **PINNED IMPORTANT** panel.
+- Click **Mark Handled** once a conversation is resolved.
+- Type directly in the reply box at the bottom of any thread to send an in-thread follow-up (with an optional checkbox to re-attach your resume).
+
+---
+
+### Step 5: Filter & Export to Excel
+
+1. Open **Excel Preview & Export**.
+2. Filter by **Status**, **Profile**, **Read State**, or type keywords into **Search ledger...**.
+3. **Double-click any row** to jump directly to that conversation in Mail Threads.
+4. Click **Export to Excel** to save a styled `.xlsx` spreadsheet (`Applications Ledger`) with frozen headers, auto-filters, and color-coded status cells.
+
+---
+
+## Appearance & Keyboard Shortcuts
+
+Switch themes anytime in **Settings -> Appearance Theme & Mode**:
+
+- **Themes:** `Lavender Dusk` or `Ocean Breeze`
+- **Modes:** `Light Mode` or `Dark Mode`
+- **Sidebar:** Click the menu icon next to the app title to collapse or expand the navigation rail.
+
+| Shortcut | Action |
+| :--- | :--- |
+| <kbd>Ctrl</kbd> + <kbd>+</kbd> | Zoom UI in |
+| <kbd>Ctrl</kbd> + <kbd>-</kbd> | Zoom UI out |
+| <kbd>Ctrl</kbd> + <kbd>0</kbd> | Reset UI zoom to default |
+
+---
+
+## Privacy & Local-First Storage
+
+- **Your data stays on your PC:** Application history (`jobmailer.db`), resumes (`resumes\`), and Gmail credentials (`.env`) are stored locally in the app folder.
+- **No external mail server:** JobMailer Studio connects directly from your PC to Gmail (`smtp.gmail.com:465` and `imap.gmail.com`).
+- **Login Devices security check:** In **Settings -> Login Devices & Account Security**, the app uses a one-way SHA-256 hash of your email address (never your plain email or password) so you can see which PCs are active on the same Gmail account.
+
+---
+
+## Run or Build from Source (Optional)
+
+> This section is only for developers or anyone who wants to inspect the Python code or build a custom `.exe`. Regular users can skip this and use the [direct `.exe` download](#quick-download-no-coding-required).
+
+### Prerequisites
+
+- **Windows 10 or 11**
+- **Python 3.11+** ([python.org/downloads](https://www.python.org/downloads/) — tick **"Add Python to PATH"** during installation)
+
+### Option A: Run Directly with Python
+
+Open **PowerShell** in the project folder and run:
+
+```powershell
+git clone https://github.com/varu-mihir/jobmailer-studio.git
+cd jobmailer-studio
+
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+
+python main.py
+```
+
+<details>
+<summary>If PowerShell blocks Activate.ps1 with an execution policy error</summary>
+
+Run this once for the current PowerShell window, then activate again:
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned
+.\.venv\Scripts\Activate.ps1
+```
+
+</details>
+
+### Option B: Build `JobMailerStudio.exe` in One Click
+
+Double-click **`build_exe.bat`** (or run `build_exe.bat` in a terminal). The build script automatically:
+
+1. Verifies Python is installed on `PATH`.
+2. Creates an isolated virtual environment (`build_venv`).
+3. Installs dependencies from `requirements.txt` plus `pyinstaller`.
+4. Bundles `main.py`, `app_icon.ico`, `manifest.json`, and `version_info.txt` using `--onefile --noconsole --noupx` to minimize antivirus false positives.
+5. Runs a local Windows Defender CLI scan (if available) and prints the SHA-256 checksum.
+6. Outputs the standalone executable to **`dist\JobMailerStudio.exe`**.
+
+<details>
+<summary>Dependencies & Project Structure</summary>
+
+**Dependencies (`requirements.txt`):**
+- `PySide6>=6.6` — Native Qt desktop interface and SVG icon rendering
+- `imapclient>=3.0` — Live Gmail IMAP sync and bounce detection
+- `openpyxl>=3.1` — Styled `.xlsx` Excel ledger export
+- `python-dotenv>=1.0` — Local `.env` settings persistence
+- `requests>=2.31` — In-app update manifest and device check
+
+**Repository Files:**
+
+```text
+jobmailer-studio/
+├── main.py             # App entry point, navigation, tray, shortcuts, theme wiring
+├── ui_windows.py       # All 7 application views (Dashboard, Mailer, Profiles, Threads, Excel, Settings, Guide)
+├── database.py         # SQLite schema, duplicate guard, thread matching, reply parser
+├── mailer.py           # Gmail SMTP SSL sender with Message-ID & In-Reply-To threading
+├── live_sync.py        # Fast IMAP pulse (~1.5s) and automatic bounce detection
+├── excel_manager.py    # Filtered query engine and styled OpenPyXL .xlsx exporter
+├── styles.py           # Lavender Dusk & Ocean Breeze themes (Light & Dark)
+├── icons.py            # Custom vector SVG icon engine
+├── updater.py          # Manifest-based in-app update checker and downloader
+├── device_stats.py     # Privacy-first install ping & login device security check
+├── build_exe.bat       # One-click standalone Windows .exe builder
+├── manifest.json       # Release metadata read by the in-app updater
+├── version_info.txt    # Windows executable metadata embedded into JobMailerStudio.exe
+├── app_icon.ico        # Application window, taskbar, and .exe icon
+└── requirements.txt    # Python package requirements
+```
+
+</details>
+
+<details>
+<summary>For Maintainers: Publishing a New .EXE Release</summary>
+
+1. Bump `APP_VERSION` in `main.py` and `updater.py`, plus `filevers`/`prodvers`/`FileVersion`/`ProductVersion` in `version_info.txt`.
+2. Run `build_exe.bat` to generate `dist\JobMailerStudio.exe`.
+3. Create a new GitHub Release (for example tag `v2.2.0`) and upload `JobMailerStudio.exe` as a release asset.
+4. Update `manifest.json` (`version`, `notes`, and `download_url`) on the `main` branch so existing users get notified via **Settings -> Check for Updates** and the README's **Latest Release** button automatically points to the new `.exe`.
+
+</details>
+
+---
+
+## Troubleshooting & FAQ
+
+<details>
+<summary><strong>1. "Authentication failed. Check your App Password."</strong></summary>
+
+- Make sure you are using a **16-character Google App Password**, not your regular Gmail password.
+- Confirm **2-Step Verification** is enabled on the Google account before generating the App Password.
+- Confirm you copied all 16 characters accurately and entered the matching Gmail address.
+
+</details>
+
+<details>
+<summary><strong>2. Windows SmartScreen shows "Windows protected your PC"</strong></summary>
+
+- This appears for new unsigned `.exe` files downloaded from the internet.
+- Click **More info** -> **Run anyway**.
+- If you build the `.exe` yourself using `build_exe.bat`, you can also submit `dist\JobMailerStudio.exe` to [Microsoft Security Intelligence](https://www.microsoft.com/en-us/wdsi/filesubmission) to help build reputation over time.
+
+</details>
+
+<details>
+<summary><strong>3. Where are my emails, database, and resumes saved?</strong></summary>
+
+- Everything is stored in the same folder where `JobMailerStudio.exe` (or `main.py`) lives:
+  - `jobmailer.db` — Sent emails, threads, and profiles
+  - `.env` — Gmail credentials, theme, and cooldown preference
+  - `resumes\` — Attached PDF resumes
+- **Backup tip:** Copy that folder (or back up `jobmailer.db`, `.env`, and `resumes\`) before moving to a new PC.
+
+</details>
+
+<details>
+<summary><strong>4. Why does Duplicate Guard skip a contact?</strong></summary>
+
+- Duplicate Guard prevents sending repeated applications to the same HR email for the same profile or within your cooldown window (default: 15 days).
+- You can adjust the window (1–90 days) in **Settings**, or check **Allow re-applying to existing contacts** in **Bulk Mailer** for a one-time override.
+
+</details>
+
+---
+
+<div align="center">
+  <sub>Created by <strong>M_v</strong> &middot; JobMailer Studio v2.1.0</sub>
+</div>
