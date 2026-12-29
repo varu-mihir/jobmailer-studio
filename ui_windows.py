@@ -21,11 +21,12 @@ from PySide6.QtCore import (
     QSize,
     Qt,
     QTimer,
+    QUrl,
     Signal,
     Slot,
     QThread,
 )
-from PySide6.QtGui import QFont, QColor, QIcon, QCursor
+from PySide6.QtGui import QFont, QColor, QIcon, QCursor, QDesktopServices
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -882,6 +883,7 @@ class JobProfilesPage(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._current_profile_id = None
+        self._initial_load = True
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(28, 24, 28, 24)
@@ -1043,16 +1045,24 @@ class JobProfilesPage(QWidget):
 
     def refresh(self):
         profiles = db.list_profiles()
+        self.prof_table.blockSignals(True)
         self.prof_table.setRowCount(len(profiles))
+        selected_row = -1
         for r, p in enumerate(profiles):
             it = QTableWidgetItem(p["name"])
             it.setData(Qt.ItemDataRole.UserRole, p["id"])
             self.prof_table.setItem(r, 0, it)
+            if self._current_profile_id is not None and p["id"] == self._current_profile_id:
+                selected_row = r
+        self.prof_table.blockSignals(False)
 
-        if profiles and self._current_profile_id is None:
+        if selected_row != -1:
+            self.prof_table.selectRow(selected_row)
+        elif profiles and self._initial_load and self._current_profile_id is None:
             self.prof_table.selectRow(0)
+        self._initial_load = False
 
-    def _new_profile(self):
+    def _new_profile(self, keep_status: bool = False):
         self._current_profile_id = None
         self.in_name.clear()
         self.in_subj.clear()
@@ -1060,8 +1070,12 @@ class JobProfilesPage(QWidget):
         self.in_footer.clear()
         self._attached_resume_name = ""
         self.resume_path_lbl.setText("No PDF resume attached")
+        self.prof_table.blockSignals(True)
         self.prof_table.clearSelection()
-        self.profile_status.clear()
+        self.prof_table.blockSignals(False)
+        if not keep_status:
+            self.profile_status.clear()
+        self.in_name.setFocus()
 
     def _on_table_selected(self):
         rows = self.prof_table.selectedItems()
@@ -1100,6 +1114,7 @@ class JobProfilesPage(QWidget):
             self.profile_status.setStyleSheet(f"font-size: 13px; font-weight: 600; color: {theme['danger']};")
             return
 
+        was_new = self._current_profile_id is None
         p_id = db.save_profile(
             profile_id=self._current_profile_id,
             name=name,
@@ -1108,8 +1123,12 @@ class JobProfilesPage(QWidget):
             resume=self._attached_resume_name,
             footer=self.in_footer.toPlainText().strip(),
         )
-        self._current_profile_id = p_id
-        self.profile_status.setText("Saved successfully.")
+        if was_new:
+            self._new_profile(keep_status=True)
+            self.profile_status.setText(f"Profile '{name}' created. Fields cleared for next profile.")
+        else:
+            self._current_profile_id = p_id
+            self.profile_status.setText("Profile updated successfully.")
         self.profile_status.setStyleSheet(f"font-size: 13px; font-weight: 600; color: {theme['success']};")
         self.refresh()
 
@@ -2061,12 +2080,31 @@ class ExcelManagerPage(QWidget):
 # 8. SETTINGS PAGE
 # ─────────────────────────────────────────────────────────────
 
+def normalize_app_password(raw: str) -> str:
+    """Strip spaces, tabs, and hyphens from a Google App Password."""
+    return re.sub(r"[\s\-]+", "", raw or "").strip()
+
+
+def format_app_password(clean: str) -> str:
+    """Format a 16-character App Password into readable 4-character groups."""
+    stripped = normalize_app_password(clean)
+    if len(stripped) == 16:
+        return " ".join(stripped[i:i + 4] for i in range(0, 16, 4))
+    return stripped
+
+
 class SettingsPage(QWidget):
-    credentials_saved = Signal(str, str, str)
-    theme_changed     = Signal(str)
+    credentials_saved        = Signal(str, str, str)
+    theme_changed            = Signal(str)
+    check_updates_requested  = Signal()
+    install_update_requested = Signal(dict)
+    refresh_devices_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._devices_list: list[dict] = []
+        self._pending_manifest = None
+
         outer_lay = QVBoxLayout(self)
         outer_lay.setContentsMargins(0, 0, 0, 0)
         outer_lay.setSpacing(0)
@@ -2086,7 +2124,7 @@ class SettingsPage(QWidget):
         # Header
         h1 = QLabel("Settings & Account Configuration")
         h1.setProperty("class", "heading")
-        h2 = QLabel("Manage Gmail credentials, user theme mode, and duplicate protection cooldown.")
+        h2 = QLabel("Connect your Gmail account, choose an eye-comfort theme, and monitor active login devices.")
         h2.setProperty("class", "subheading")
         lay.addWidget(h1)
         lay.addWidget(h2)
@@ -2095,7 +2133,7 @@ class SettingsPage(QWidget):
         card.setProperty("class", "card")
         c_lay = QVBoxLayout(card)
         c_lay.setContentsMargins(24, 20, 24, 20)
-        c_lay.setSpacing(16)
+        c_lay.setSpacing(14)
 
         # Gmail Email
         l_em = QLabel("Gmail Email Address")
@@ -2107,16 +2145,28 @@ class SettingsPage(QWidget):
         c_lay.addWidget(self.in_email)
 
         # App Password
+        pw_hdr = QHBoxLayout()
         l_pw = QLabel("Google App Password (16 Characters)")
         l_pw.setProperty("class", "fieldLabel")
-        c_lay.addWidget(l_pw)
+        pw_hdr.addWidget(l_pw)
+        pw_hdr.addStretch()
+
+        self.pw_guide_toggle = QPushButton("  How to get Google App Password")
+        self.pw_guide_toggle.setIcon(make_icon("book", ThemeManager.get_theme()["accent"]))
+        self.pw_guide_toggle.setIconSize(QSize(13, 13))
+        self.pw_guide_toggle.setProperty("class", "btnSecondary btnCompact")
+        self.pw_guide_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.pw_guide_toggle.clicked.connect(self._toggle_pw_guide)
+        pw_hdr.addWidget(self.pw_guide_toggle)
+        c_lay.addLayout(pw_hdr)
 
         pw_row = QHBoxLayout()
         pw_row.setSpacing(8)
         self.in_pw = QLineEdit()
         self.in_pw.setMinimumHeight(40)
         self.in_pw.setEchoMode(QLineEdit.EchoMode.Password)
-        self.in_pw.setPlaceholderText("xxxx xxxx xxxx xxxx")
+        self.in_pw.setPlaceholderText("Paste xxxx xxxx xxxx xxxx or xxxxxxxxxxxxxxxx")
+        self.in_pw.textChanged.connect(self._on_pw_text_changed)
         pw_row.addWidget(self.in_pw, 4)
 
         self.eye_btn = QPushButton("  Show")
@@ -2128,6 +2178,49 @@ class SettingsPage(QWidget):
         self.eye_btn.clicked.connect(self._toggle_pw_visibility)
         pw_row.addWidget(self.eye_btn, 1)
         c_lay.addLayout(pw_row)
+
+        self.pw_hint_lbl = QLabel("Accepts any format (xxxx xxxx xxxx xxxx, xxxxxxxx xxxxxxxx, or xxxxxxxxxxxxxxxx) and normalizes automatically.")
+        self.pw_hint_lbl.setProperty("class", "dimText")
+        self.pw_hint_lbl.setWordWrap(True)
+        c_lay.addWidget(self.pw_hint_lbl)
+
+        # Collapsible Step-by-Step Google App Password Guide
+        self.pw_guide_box = QFrame()
+        self.pw_guide_box.setObjectName("pwGuideBox")
+        self.pw_guide_box.setVisible(False)
+        gb_lay = QVBoxLayout(self.pw_guide_box)
+        gb_lay.setContentsMargins(16, 14, 16, 14)
+        gb_lay.setSpacing(8)
+
+        gb_title = QLabel("Step-by-Step: Generate Your 16-Character Google App Password")
+        gb_title.setProperty("class", "fieldLabel")
+        gb_lay.addWidget(gb_title)
+
+        self.pw_guide_text = QLabel(
+            "1. Open your Google Account Security page and turn ON 2-Step Verification (required by Google).\n"
+            "2. Visit Google App Passwords (myaccount.google.com/apppasswords) and sign in.\n"
+            "3. Enter an app name such as \"JobMailer Studio\" and click Create.\n"
+            "4. Google shows a 16-letter code (e.g. abcd efgh ijkl mnop).\n"
+            "5. Copy and paste it above in any spacing format — JobMailer strips spaces/dashes automatically.\n"
+            "Note: Use this App Password, NOT your regular Gmail login password."
+        )
+        self.pw_guide_text.setProperty("class", "subheading")
+        self.pw_guide_text.setWordWrap(True)
+        gb_lay.addWidget(self.pw_guide_text)
+
+        gb_btn_row = QHBoxLayout()
+        self.open_google_pw_btn = QPushButton("  Open Google App Passwords")
+        self.open_google_pw_btn.setIcon(make_icon("lock", ThemeManager.get_theme()["text"]))
+        self.open_google_pw_btn.setIconSize(QSize(13, 13))
+        self.open_google_pw_btn.setProperty("class", "btnSecondary btnCompact")
+        self.open_google_pw_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.open_google_pw_btn.clicked.connect(
+            lambda: QDesktopServices.openUrl(QUrl("https://myaccount.google.com/apppasswords"))
+        )
+        gb_btn_row.addWidget(self.open_google_pw_btn)
+        gb_btn_row.addStretch()
+        gb_lay.addLayout(gb_btn_row)
+        c_lay.addWidget(self.pw_guide_box)
 
         # Sender Display Name
         l_nm = QLabel("Sender Display Name")
@@ -2149,13 +2242,13 @@ class SettingsPage(QWidget):
         c_lay.addWidget(self.spin_cooldown)
 
         # Appearance Theme Selector
-        l_th = QLabel("Application Theme")
+        l_th = QLabel("Application Theme (Eye-Comfort Tuned)")
         l_th.setProperty("class", "fieldLabel")
         c_lay.addWidget(l_th)
         self.combo_theme = QComboBox()
         self.combo_theme.setMinimumHeight(40)
-        self.combo_theme.addItem("Studio Paper (Light)", "medium")
-        self.combo_theme.addItem("Studio Ink (Dark)", "dusk")
+        self.combo_theme.addItem("Calm Mist (Soft Light)", "medium")
+        self.combo_theme.addItem("Midnight Slate (Soft Dark)", "dusk")
         self.combo_theme.currentIndexChanged.connect(self._on_theme_selected)
         c_lay.addWidget(self.combo_theme)
 
@@ -2179,6 +2272,44 @@ class SettingsPage(QWidget):
         c_lay.addLayout(btn_row)
 
         lay.addWidget(card)
+
+        # ── Connected Login Devices (Security Check for Same Gmail Account) ──
+        dev_card = QFrame()
+        dev_card.setProperty("class", "card")
+        d_lay = QVBoxLayout(dev_card)
+        d_lay.setContentsMargins(24, 20, 24, 20)
+        d_lay.setSpacing(12)
+
+        d_head = QHBoxLayout()
+        dt = QLabel("LOGIN DEVICES & ACCOUNT SECURITY")
+        dt.setProperty("class", "sectionHeader")
+        d_head.addWidget(dt)
+        d_head.addStretch()
+
+        self.refresh_devices_btn = QPushButton("  Refresh Devices")
+        self.refresh_devices_btn.setIcon(make_icon("refresh", ThemeManager.get_theme()["text"]))
+        self.refresh_devices_btn.setIconSize(QSize(13, 13))
+        self.refresh_devices_btn.setProperty("class", "btnSecondary btnCompact")
+        self.refresh_devices_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.refresh_devices_btn.clicked.connect(self._on_refresh_devices_clicked)
+        d_head.addWidget(self.refresh_devices_btn)
+        d_lay.addLayout(d_head)
+
+        self.devices_summary_lbl = QLabel("Sign in with your Gmail above to inspect active devices linked to your account.")
+        self.devices_summary_lbl.setProperty("class", "fieldLabel")
+        self.devices_summary_lbl.setWordWrap(True)
+        d_lay.addWidget(self.devices_summary_lbl)
+
+        self.devices_security_banner = QLabel("")
+        self.devices_security_banner.setWordWrap(True)
+        self.devices_security_banner.setVisible(False)
+        d_lay.addWidget(self.devices_security_banner)
+
+        self.devices_container = QVBoxLayout()
+        self.devices_container.setSpacing(8)
+        d_lay.addLayout(self.devices_container)
+
+        lay.addWidget(dev_card)
 
         # ── Software Updates ──
         upd_card = QFrame()
@@ -2216,37 +2347,132 @@ class SettingsPage(QWidget):
         upd_row.addWidget(self.install_update_btn)
         upd_row.addStretch()
         u_lay.addLayout(upd_row)
-        self._pending_manifest = None
 
         lay.addWidget(upd_card)
-
-        # ── Usage & Privacy ──
-        priv_card = QFrame()
-        priv_card.setProperty("class", "card")
-        p_lay = QVBoxLayout(priv_card)
-        p_lay.setContentsMargins(24, 20, 24, 20)
-        p_lay.setSpacing(10)
-
-        pt = QLabel("USAGE & PRIVACY")
-        pt.setProperty("class", "sectionHeader")
-        p_lay.addWidget(pt)
-
-        self.chk_telemetry = QCheckBox(
-            "Share anonymous usage (this device's name and last-active time only) "
-            "with the developer, to see how many people are using the app."
-        )
-        self.chk_telemetry.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.chk_telemetry.setChecked(True)
-        self.chk_telemetry.toggled.connect(self.telemetry_opt_in_changed.emit)
-        p_lay.addWidget(self.chk_telemetry)
-
-        lay.addWidget(priv_card)
         lay.addStretch()
+        self._apply_guide_box_style()
 
-    # ── Updates: signals & slots ──
-    check_updates_requested = Signal()
-    install_update_requested = Signal(dict)
-    telemetry_opt_in_changed = Signal(bool)
+    def _toggle_pw_guide(self):
+        vis = not self.pw_guide_box.isVisible()
+        self.pw_guide_box.setVisible(vis)
+        self.pw_guide_toggle.setText("  Hide App Password Guide" if vis else "  How to get Google App Password")
+
+    def _apply_guide_box_style(self):
+        theme = ThemeManager.get_theme()
+        self.pw_guide_box.setStyleSheet(
+            f"QFrame#pwGuideBox{{background: {theme['bg_subcard']}; "
+            f"border: 1px solid {theme['border']}; border-left: 3.5px solid {theme['accent']}; border-radius: 8px;}}"
+        )
+
+    def _on_pw_text_changed(self, raw: str):
+        clean = normalize_app_password(raw)
+        theme = ThemeManager.get_theme()
+        if not clean:
+            self.pw_hint_lbl.setText("Accepts any format (xxxx xxxx xxxx xxxx, xxxxxxxx xxxxxxxx, or xxxxxxxxxxxxxxxx) and normalizes automatically.")
+            self.pw_hint_lbl.setStyleSheet(f"color: {theme['text_dim']}; font-size: 12px;")
+        elif len(clean) == 16:
+            self.pw_hint_lbl.setText("16/16 characters ready (spacing/dashes normalized automatically).")
+            self.pw_hint_lbl.setStyleSheet(f"color: {theme['success']}; font-size: 12px; font-weight: 600;")
+        else:
+            self.pw_hint_lbl.setText(f"{len(clean)}/16 characters entered — a Google App Password must be 16 characters.")
+            self.pw_hint_lbl.setStyleSheet(f"color: {theme['warning']}; font-size: 12px; font-weight: 600;")
+
+    def _on_refresh_devices_clicked(self):
+        self.devices_summary_lbl.setText("Checking active devices for your Gmail account…")
+        self.refresh_devices_requested.emit()
+
+    def update_login_devices(self, devices: list[dict], email_addr: str = ""):
+        self._devices_list = list(devices or [])
+        theme = ThemeManager.get_theme()
+
+        while self.devices_container.count():
+            item = self.devices_container.takeAt(0)
+            if item and item.widget():
+                w = item.widget()
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
+
+        em = (email_addr or self.in_email.text()).strip()
+        if not em:
+            self.devices_summary_lbl.setText("No Gmail account configured yet. Save your Gmail address above to view connected devices.")
+            self.devices_security_banner.setVisible(False)
+            return
+
+        count = len(self._devices_list)
+        if count == 0:
+            self.devices_summary_lbl.setText(f"1 active device on {em} (This PC).")
+            self.devices_security_banner.setVisible(False)
+            return
+
+        noun = "device" if count == 1 else "devices"
+        self.devices_summary_lbl.setText(f"{count} active {noun} currently linked to {em}.")
+
+        if count > 1:
+            self.devices_security_banner.setText(
+                f"Security Notice: {count} devices are using {em}. If you do not recognize a device below, "
+                "revoke your Google App Password immediately in Google Account Security and save a new one."
+            )
+            self.devices_security_banner.setStyleSheet(
+                f"background: {theme['status_warn_bg']}; color: {theme['status_warn_fg']}; "
+                f"border: 1px solid {theme['status_warn_bd']}; border-radius: 8px; "
+                "padding: 10px 12px; font-size: 12.5px; font-weight: 600;"
+            )
+            self.devices_security_banner.setVisible(True)
+        else:
+            self.devices_security_banner.setVisible(False)
+
+        for dev in self._devices_list:
+            row_card = QFrame()
+            row_card.setStyleSheet(
+                f"QFrame{{background: {theme['bg_subcard']}; border: 1px solid {theme['border']}; border-radius: 8px;}}"
+            )
+            r_lay = QHBoxLayout(row_card)
+            r_lay.setContentsMargins(14, 10, 14, 10)
+            r_lay.setSpacing(10)
+
+            ico = QLabel(row_card)
+            ico.setPixmap(make_pixmap("shield", theme["accent"] if dev.get("is_current") else theme["warning"], 16))
+            ico.setStyleSheet("border: none; background: transparent;")
+            r_lay.addWidget(ico)
+
+            info_col = QVBoxLayout()
+            info_col.setSpacing(2)
+            label_txt = dev.get("device_label", "Unknown Device")
+            if dev.get("is_current"):
+                label_txt += "  (This PC)"
+            name_lbl = QLabel(label_txt, row_card)
+            name_lbl.setStyleSheet(f"border: none; background: transparent; font-size: 13px; font-weight: 600; color: {theme['text']};")
+            info_col.addWidget(name_lbl)
+
+            last_seen = dev.get("last_seen", "")
+            ver = dev.get("app_version", "")
+            meta = f"Version {ver}" if ver else ""
+            if last_seen:
+                meta = f"{meta}  •  Last active: {last_seen[:19].replace('T', ' ')} UTC" if meta else f"Last active: {last_seen[:19].replace('T', ' ')} UTC"
+            meta_lbl = QLabel(meta, row_card)
+            meta_lbl.setStyleSheet(f"border: none; background: transparent; font-size: 11.5px; color: {theme['text_dim']};")
+            info_col.addWidget(meta_lbl)
+            r_lay.addLayout(info_col, 1)
+
+            badge = StatusBadgeWidget(
+                "replied" if dev.get("is_current") else "bounced",
+                "Current" if dev.get("is_current") else "Other PC",
+                row_card,
+            )
+            r_lay.addWidget(badge)
+            self.devices_container.addWidget(row_card)
+
+    def set_connection_status(self, connected: bool, detail: str = ""):
+        theme = ThemeManager.get_theme()
+        if connected:
+            self._status_kind = "success"
+            self.status_lbl.setText(detail or "Connected & Live Sync Active")
+            self.status_lbl.setStyleSheet(f"font-size: 13px; font-weight: 600; color: {theme['success']};")
+        else:
+            self._status_kind = "danger"
+            self.status_lbl.setText(detail or "Connection failed. Check Gmail & App Password.")
+            self.status_lbl.setStyleSheet(f"font-size: 13px; font-weight: 600; color: {theme['danger']};")
 
     def _on_check_updates_clicked(self):
         self.update_status_lbl.setText("Checking for updates…")
@@ -2289,11 +2515,17 @@ class SettingsPage(QWidget):
             "eye_off" if self.in_pw.echoMode() == QLineEdit.EchoMode.Normal else "eye",
             theme["text"],
         ))
+        self.pw_guide_toggle.setIcon(make_icon("book", theme["accent"]))
+        self.open_google_pw_btn.setIcon(make_icon("lock", theme["text"]))
         self.save_btn.setIcon(make_icon("save", "#FFFFFF"))
         self.check_updates_btn.setIcon(make_icon("refresh", theme["text"]))
+        self.refresh_devices_btn.setIcon(make_icon("refresh", theme["text"]))
         self.install_update_btn.setIcon(make_icon("download", "#FFFFFF"))
+        self._apply_guide_box_style()
+        self._on_pw_text_changed(self.in_pw.text())
         color = theme.get(self._status_kind, theme["text_dim"])
         self.status_lbl.setStyleSheet(f"font-size: 13px; font-weight: 600; color: {color};")
+        self.update_login_devices(self._devices_list, self.in_email.text())
 
     def _toggle_pw_visibility(self):
         if self.in_pw.echoMode() == QLineEdit.EchoMode.Password:
@@ -2324,7 +2556,8 @@ class SettingsPage(QWidget):
                     vals[k.strip()] = v.strip().strip("'\"")
 
         self.in_email.setText(vals.get("GMAIL_EMAIL", ""))
-        self.in_pw.setText(vals.get("GMAIL_APP_PASSWORD", ""))
+        raw_pw = vals.get("GMAIL_APP_PASSWORD", "")
+        self.in_pw.setText(format_app_password(raw_pw) if raw_pw else "")
         self.in_name.setText(vals.get("SENDER_NAME", ""))
 
         cd = vals.get("DUPLICATE_COOLDOWN_DAYS", "15")
@@ -2339,8 +2572,6 @@ class SettingsPage(QWidget):
             self.combo_theme.blockSignals(True)
             self.combo_theme.setCurrentIndex(idx)
             self.combo_theme.blockSignals(False)
-
-        self.chk_telemetry.setChecked(vals.get("TELEMETRY_OPT_IN", "1").strip() != "0")
 
     def _save_theme_to_env(self, mode: str):
         env_file = db.ENV_PATH
@@ -2358,6 +2589,8 @@ class SettingsPage(QWidget):
             else:
                 new_lines.append(line)
         if not found:
+            if new_lines and not new_lines[-1].endswith("\n"):
+                new_lines[-1] += "\n"
             new_lines.append(f"APP_THEME={mode}\n")
 
         with open(env_file, "w", encoding="utf-8") as fh:
@@ -2365,7 +2598,7 @@ class SettingsPage(QWidget):
 
     def _save_credentials(self):
         em = self.in_email.text().strip()
-        pw = self.in_pw.text().strip().replace(" ", "")
+        pw = normalize_app_password(self.in_pw.text())
         nm = self.in_name.text().strip()
         cd = self.spin_cooldown.value()
         theme = ThemeManager.get_theme()
@@ -2376,24 +2609,26 @@ class SettingsPage(QWidget):
             self.status_lbl.setStyleSheet(f"font-size: 13px; font-weight: 600; color: {theme['danger']};")
             return
 
-        if not pw:
-            self.status_lbl.setText("Google App Password required.")
+        if len(pw) != 16:
+            self.status_lbl.setText("Google App Password must be 16 characters (spaces/dashes auto-removed).")
             self._status_kind = "danger"
             self.status_lbl.setStyleSheet(f"font-size: 13px; font-weight: 600; color: {theme['danger']};")
             return
 
+        # Format cleanly in the input field while storing the clean 16-char token
+        self.in_pw.blockSignals(True)
+        self.in_pw.setText(format_app_password(pw))
+        self.in_pw.blockSignals(False)
+        self._on_pw_text_changed(pw)
+
         mode = self.combo_theme.currentData() or ThemeManager.get_current_theme_name()
 
-        # Merge with whatever is already in .env (TELEMETRY_URL, update manifest
-        # overrides, etc.) instead of overwriting the whole file, so settings
-        # saved by other parts of the app - or by you, the developer - survive.
         known_keys = {
             "GMAIL_EMAIL": em,
             "GMAIL_APP_PASSWORD": pw,
             "SENDER_NAME": nm,
             "DUPLICATE_COOLDOWN_DAYS": str(cd),
             "APP_THEME": mode,
-            "TELEMETRY_OPT_IN": "1" if self.chk_telemetry.isChecked() else "0",
         }
         existing = {}
         if db.ENV_PATH.is_file():
@@ -2413,3 +2648,167 @@ class SettingsPage(QWidget):
         self._status_kind = "accent"
         self.status_lbl.setStyleSheet(f"font-size: 13px; font-weight: 600; color: {theme['accent']};")
         self.credentials_saved.emit(em, pw, nm)
+
+
+# ─────────────────────────────────────────────────────────────
+# 9. USER GUIDE PAGE (A-TO-Z WORKFLOW DOCUMENTATION)
+# ─────────────────────────────────────────────────────────────
+
+class UserGuidePage(QWidget):
+    """Complete A-to-Z walkthrough explaining every feature in clear English."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._step_badges: list[QLabel] = []
+
+        outer_lay = QVBoxLayout(self)
+        outer_lay.setContentsMargins(0, 0, 0, 0)
+        outer_lay.setSpacing(0)
+
+        self.scroll_area = QScrollArea()
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll_area.setStyleSheet("QScrollArea{background: transparent; border: none;}")
+        outer_lay.addWidget(self.scroll_area)
+
+        content = QWidget()
+        self.scroll_area.setWidget(content)
+        lay = QVBoxLayout(content)
+        lay.setContentsMargins(28, 24, 28, 28)
+        lay.setSpacing(18)
+
+        h1 = QLabel("User Guide — Complete A-to-Z Manual")
+        h1.setProperty("class", "heading")
+        h2 = QLabel("Everything you need to set up Gmail, create job profiles, send personalized applications, and track live replies.")
+        h2.setProperty("class", "subheading")
+        h2.setWordWrap(True)
+        lay.addWidget(h1)
+        lay.addWidget(h2)
+
+        sections = [
+            (
+                "START",
+                "Quick Overview: 5-Step Workflow",
+                [
+                    "1. Settings: Connect your Gmail address with a 16-character Google App Password.",
+                    "2. Job Profiles: Create one reusable template per target role (subject, body, footer, PDF resume).",
+                    "3. Bulk Mailer: Queue HR contacts manually or import a CSV file, then start safe 1-to-1 sending.",
+                    "4. Mail Threads: Watch replies and bounces arrive live, pin key contacts, and send in-thread follow-ups.",
+                    "5. Dashboard & Excel Export: Review reply rates (excluding bounces) and export styled .xlsx reports.",
+                ],
+            ),
+            (
+                "STEP 1",
+                "Connecting Your Gmail ID & Google App Password",
+                [
+                    "Open the Settings tab and enter your Gmail address and Sender Display Name.",
+                    "Do NOT use your regular Gmail password. Google requires a 16-character App Password for desktop mail apps.",
+                    "How to create your App Password:",
+                    "  a) Go to myaccount.google.com/security and enable 2-Step Verification if it is off.",
+                    "  b) Open myaccount.google.com/apppasswords (or click 'How to get Google App Password' inside Settings).",
+                    "  c) Enter 'JobMailer Studio' as the app name and click Create.",
+                    "  d) Copy the 16-character code and paste it in Settings in any format (xxxx xxxx xxxx xxxx, xxxxxxxx xxxxxxxx, or xxxxxxxxxxxxxxxx) — the app automatically cleans spaces/dashes.",
+                    "Click 'Save & Connect Live'. Within seconds, the top-bar status chip turns green ('Live Sync Active').",
+                    "Security Check: Check the 'Login Devices & Account Security' card in Settings to confirm only your own PC is connected to your Gmail account.",
+                ],
+            ),
+            (
+                "STEP 2",
+                "Creating Job Profiles & Attaching PDF Resumes",
+                [
+                    "Open the Job Profiles tab and click 'New Profile' to start with a clean form.",
+                    "Profile Title: Name the role clearly (for example: 'Python Backend Engineer' or 'Data Analyst').",
+                    "Dynamic Tags: Use {hr_name} and {company} inside your Email Subject and Body. JobMailer replaces them automatically for each recipient (if HR Name is empty, {hr_name} falls back to 'Hiring Manager').",
+                    "Email Footer / Signature: Add your closing sign-off, phone number, and LinkedIn/portfolio link once — it is appended automatically to every outgoing email and follow-up for that profile.",
+                    "PDF Resume Attachment: Click 'Browse PDF' to attach your resume. A local copy is saved safely inside the resumes folder.",
+                    "Click 'Save Profile'. After creating a new profile, the editor fields clear automatically so you can add another profile right away, or click any saved profile in the left list to edit it.",
+                ],
+            ),
+            (
+                "STEP 3",
+                "Sending Applications Safely via Bulk Mailer",
+                [
+                    "Open the Bulk Mailer tab and pick the Job Profile you want to send from the dropdown.",
+                    "Add Recipients: Type Email, HR Name, and Company one by one and click 'Add to Queue', OR click 'Import CSV File' with columns such as email, hr_name, and company.",
+                    "Duplicate Guard & Cooldown: Before sending, every row shows either 'Clean (Ready)' or a warning if you already contacted that email for the same profile or within your cooldown window (default 15 days, configurable in Settings).",
+                    "Override Option: Tick 'Allow re-applying to existing contacts' only if you intentionally want to email someone again inside the cooldown period.",
+                    "Anti-Spam 1-to-1 Delivery: Click 'Start Bulk Send'. Each person receives an individual personalized email with a 3-5 second natural delay between messages. You can click 'Stop' anytime.",
+                ],
+            ),
+            (
+                "STEP 4",
+                "Live Sync, Mail Threads, Pinning & Follow-Ups",
+                [
+                    "Live Sync Engine: While connected, JobMailer checks your Gmail inbox automatically in the background and updates threads within seconds when an HR contact replies.",
+                    "Bounce Detection: Undeliverable addresses (Mailer-Daemon notices) are marked as 'Bounced' automatically with the failure reason extracted.",
+                    "Mail Threads Workspace: Filter conversations with the All, Unread, Replied, Pending, and Bounced pills, or filter by Job Profile and search text.",
+                    "Pin Important & Mark Handled: Click 'Pin' inside a thread header to keep priority interviews visible in the left sidebar dock. Click 'Mark Handled' once you have finished responding.",
+                    "In-Thread Follow-Up: Write a reply in the bottom composer and click 'Send Follow-Up' to reply directly inside the original email thread (with optional PDF re-attachment).",
+                ],
+            ),
+            (
+                "STEP 5",
+                "Dashboard Analytics & Excel Ledger Export",
+                [
+                    "Dashboard: Tracks Total Sent, Delivered, Replies Received, Unread Replies, Bounced/Failed, and Net Reply Rate (calculated as Replies / Delivered, excluding bounces so metrics stay accurate).",
+                    "Performance by Job Profile: Compare which resume and email template gets the highest reply rate.",
+                    "Excel Preview & Export: Filter applications by Status, Profile, Read State, or Search keyword, double-click any row to jump straight to its thread, or click 'Export to Excel (.xlsx)' for a formatted spreadsheet with filters and frozen headers.",
+                ],
+            ),
+            (
+                "TIPS",
+                "Best Practices & Eye-Comfort Tips",
+                [
+                    "Long-Session Comfort: Switch between 'Calm Mist (Soft Light)' and 'Midnight Slate (Soft Dark)' in Settings. Both palettes avoid harsh pure-white/pure-black glare for multi-hour sessions.",
+                    "Gmail Deliverability: Keep daily outreach reasonable (for a standard personal Gmail account, 20-50 well-targeted applications per day is much safer than blasting hundreds at once).",
+                    "Account Safety: Never share your .env file or App Password. If Settings -> Login Devices ever shows an unfamiliar PC, rotate your Google App Password immediately.",
+                ],
+            ),
+        ]
+
+        for tag, title, bullets in sections:
+            card = self._build_section_card(tag, title, bullets)
+            lay.addWidget(card)
+
+        lay.addStretch()
+        self.refresh_theme()
+
+    def _build_section_card(self, tag: str, title: str, bullets: list[str]) -> QFrame:
+        card = QFrame()
+        card.setProperty("class", "card")
+        c_lay = QVBoxLayout(card)
+        c_lay.setContentsMargins(22, 18, 22, 18)
+        c_lay.setSpacing(10)
+
+        head = QHBoxLayout()
+        head.setSpacing(10)
+
+        badge = QLabel(tag, card)
+        badge.setFixedHeight(24)
+        badge.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        self._step_badges.append(badge)
+        head.addWidget(badge)
+
+        t_lbl = QLabel(title, card)
+        t_lbl.setStyleSheet("font-size: 15.5px; font-weight: 700;")
+        t_lbl.setWordWrap(True)
+        head.addWidget(t_lbl, 1)
+        c_lay.addLayout(head)
+
+        body_lbl = QLabel("\n".join(f"•  {b}" if not b.startswith("  ") else f"   {b.strip()}" for b in bullets), card)
+        body_lbl.setProperty("class", "subheading")
+        body_lbl.setWordWrap(True)
+        body_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        body_lbl.setStyleSheet("font-size: 13.5px; line-height: 1.55;")
+        c_lay.addWidget(body_lbl)
+
+        return card
+
+    def refresh_theme(self):
+        theme = ThemeManager.get_theme()
+        for badge in self._step_badges:
+            badge.setStyleSheet(
+                f"background: {theme['chip_bg']}; color: {theme['chip_fg']}; "
+                f"border: 1px solid {theme['chip_bd']}; border-radius: 12px; "
+                "padding: 2px 10px; font-size: 11px; font-weight: 700;"
+            )

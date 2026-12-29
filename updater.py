@@ -177,6 +177,11 @@ class UpdateChecker(QObject):
         self._dl_thread.failed.connect(self.download_failed.emit)
         self._dl_thread.start()
 
+    def stop(self):
+        for t in (self._worker, self._dl_thread):
+            if t and t.isRunning():
+                t.wait(2000)
+
     @staticmethod
     def launch_installer(path: str):
         """Open the downloaded file so Windows runs the new installer/exe,

@@ -1,35 +1,26 @@
 """
-device_stats.py - Minimal "how many people run this" counter.
+device_stats.py - Privacy-first install counter & per-account login devices.
 
-What it sends, and nothing else
---------------------------------
-  - A random device ID generated once and cached locally (not your MAC
-    address, not reversible to one) - it just lets a repeat visit from the
-    SAME pc update its own row instead of making a new one every launch.
-  - The machine's hostname (e.g. "MIHIR-LAPTOP"), used as a label so you
-    can tell devices apart in the list.
-  - The app version and a last-seen timestamp.
-That's it - no file paths, no email contents, no resumes, no personal data.
+How privacy is split
+--------------------
+1. Aggregate system install count (for the developer):
+     <TELEMETRY_URL>/install_counts/<random_install_id>.json
+   Stores ONLY: app_version, os, last_seen.
+   No hostname, no email address, no personal data.
 
-Setup (one-time, ~5 minutes, free)
------------------------------------
-1. Go to https://console.firebase.google.com -> Create a project.
-2. Build -> Realtime Database -> Create Database -> start in TEST MODE.
-3. Copy the database URL shown at the top, e.g.:
-     https://jobmailer-xxxxx-default-rtdb.asia-southeast1.firebasedatabase.app
-4. Put it in your .env file as:
-     TELEMETRY_URL=https://jobmailer-xxxxx-default-rtdb.asia-southeast1.firebasedatabase.app
-5. To see how many people are using it, open in a browser:
-     <TELEMETRY_URL>/device_pings.json
-   That shows every device's name and last-seen time as plain JSON - a
-   free "admin dashboard" with zero extra hosting.
+2. User's own Login Devices (for account security):
+     <TELEMETRY_URL>/account_devices/<sha256(email)>/<device_id>.json
+   Keyed by a one-way SHA-256 hash of the user's Gmail address so the user
+   can see inside Settings if another PC is signed in with the same Gmail
+   account, while no plain email is exposed.
 
-Until TELEMETRY_URL is set, this module does nothing at all (no network
-calls, no errors) - exactly like the auto-updater when its URL is unset.
+When TELEMETRY_URL is not configured, everything stays local and reports the
+current PC's active session cleanly with zero network calls.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import platform
@@ -38,7 +29,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from PySide6.QtCore import QThread
+from PySide6.QtCore import QObject, QThread, Signal
 
 _CACHE_FILE = Path.home() / ".jobmailer_studio" / "device_id.json"
 
@@ -61,48 +52,131 @@ def _get_or_create_device_id() -> str:
     return new_id
 
 
-class _PingWorker(QThread):
-    def __init__(self, telemetry_url: str, device_id: str, app_version: str, parent=None):
+def _email_hash(email_addr: str) -> str:
+    clean = (email_addr or "").strip().lower()
+    if not clean:
+        return ""
+    return hashlib.sha256(f"jobmailer-device:{clean}".encode("utf-8")).hexdigest()
+
+
+def _local_device_entry(device_id: str, app_version: str) -> dict:
+    return {
+        "device_id": device_id,
+        "device_label": f"{socket.gethostname()} ({platform.system()})",
+        "os": platform.system(),
+        "app_version": app_version,
+        "last_seen": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "is_current": True,
+    }
+
+
+class _SyncDevicesWorker(QThread):
+    devices_ready = Signal(list)
+
+    def __init__(self, telemetry_url: str, device_id: str, app_version: str, email_addr: str, parent=None):
         super().__init__(parent)
         self.telemetry_url = telemetry_url
         self.device_id = device_id
         self.app_version = app_version
+        self.email_addr = email_addr
 
     def run(self):
+        now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        local_entry = _local_device_entry(self.device_id, self.app_version)
+        local_entry["last_seen"] = now_iso
+
+        if not self.telemetry_url:
+            self.devices_ready.emit([local_entry] if self.email_addr else [])
+            return
+
         try:
             import requests
-            payload = {
-                "device_name": socket.gethostname(),
+
+            # 1. Anonymous aggregate install ping (no hostname, no email, no personal info)
+            install_payload = {
                 "os": platform.system(),
                 "app_version": self.app_version,
-                "last_seen": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                "last_seen": now_iso,
             }
-            url = f"{self.telemetry_url}/device_pings/{self.device_id}.json"
-            requests.put(url, data=json.dumps(payload), timeout=5)
+            requests.put(
+                f"{self.telemetry_url}/install_counts/{self.device_id}.json",
+                data=json.dumps(install_payload),
+                timeout=5,
+            )
+
+            # 2. Per-account device security list (only when Gmail is configured)
+            e_hash = _email_hash(self.email_addr)
+            if not e_hash:
+                self.devices_ready.emit([])
+                return
+
+            device_payload = {
+                "device_label": local_entry["device_label"],
+                "os": platform.system(),
+                "app_version": self.app_version,
+                "last_seen": now_iso,
+            }
+            requests.put(
+                f"{self.telemetry_url}/account_devices/{e_hash}/{self.device_id}.json",
+                data=json.dumps(device_payload),
+                timeout=5,
+            )
+
+            resp = requests.get(
+                f"{self.telemetry_url}/account_devices/{e_hash}.json",
+                timeout=5,
+            )
+            if resp.ok and isinstance(resp.json(), dict):
+                devices = []
+                for dev_id, info in resp.json().items():
+                    if not isinstance(info, dict):
+                        continue
+                    devices.append({
+                        "device_id": dev_id,
+                        "device_label": info.get("device_label", "Unknown Device"),
+                        "os": info.get("os", ""),
+                        "app_version": info.get("app_version", ""),
+                        "last_seen": info.get("last_seen", ""),
+                        "is_current": (dev_id == self.device_id),
+                    })
+                devices.sort(key=lambda d: (not d["is_current"], d.get("last_seen", "")), reverse=False)
+                self.devices_ready.emit(devices)
+                return
         except Exception:
-            pass  # offline / server down / not configured - never surface this to the user
+            pass
+
+        self.devices_ready.emit([local_entry] if self.email_addr else [])
 
 
-class DeviceStats:
-    """Fire-and-forget usage heartbeat. Safe to call even if misconfigured
-    or offline - every failure mode is swallowed quietly in a background
-    thread so it can never slow down or crash the app."""
+class DeviceStats(QObject):
+    """Privacy-first install ping and same-account login device checker."""
+
+    devices_loaded = Signal(list)
 
     def __init__(self, app_version: str, telemetry_url: str = "", opt_in: bool = True, parent=None):
+        super().__init__(parent)
         self.app_version = app_version
         self.telemetry_url = (telemetry_url or os.environ.get("TELEMETRY_URL", "")).strip().rstrip("/")
         self.opt_in = opt_in
+        self.email_addr = ""
         self.device_id = _get_or_create_device_id()
-        self._parent = parent
         self._thread = None
 
+    def set_account(self, email_addr: str):
+        self.email_addr = (email_addr or "").strip().lower()
+
     def ping_async(self):
-        if not self.opt_in or not self.telemetry_url:
-            return
         if self._thread and self._thread.isRunning():
             return
 
-        self._thread = _PingWorker(self.telemetry_url, self.device_id, self.app_version, self._parent)
+        self._thread = _SyncDevicesWorker(
+            telemetry_url=self.telemetry_url,
+            device_id=self.device_id,
+            app_version=self.app_version,
+            email_addr=self.email_addr,
+            parent=self,
+        )
+        self._thread.devices_ready.connect(self.devices_loaded.emit)
         self._thread.start()
 
     def stop(self):

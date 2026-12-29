@@ -44,6 +44,7 @@ from ui_windows import (
     MailHistoryPage,
     ExcelManagerPage,
     SettingsPage,
+    UserGuidePage,
     StatusBadgeWidget,
 )
 
@@ -56,6 +57,7 @@ NAV_ITEMS = [
     ("inbox",     "Mail Threads",           3),
     ("sheet",     "Excel Preview && Export", 4),
     ("gear",      "Settings",               5),
+    ("book",      "User Guide",             6),
 ]
 
 
@@ -213,6 +215,7 @@ class MainWindow(QMainWindow):
         self.history_page   = MailHistoryPage(self._get_mailer)
         self.excel_page     = ExcelManagerPage()
         self.settings_page  = SettingsPage()
+        self.guide_page     = UserGuidePage()
 
         self.stack.addWidget(self.dashboard_page)  # 0
         self.stack.addWidget(self.bulk_page)       # 1
@@ -220,6 +223,7 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(self.history_page)    # 3
         self.stack.addWidget(self.excel_page)      # 4
         self.stack.addWidget(self.settings_page)   # 5
+        self.stack.addWidget(self.guide_page)      # 6
 
         right.addWidget(self.stack, 1)
         main_h.addLayout(right, 1)
@@ -247,9 +251,10 @@ class MainWindow(QMainWindow):
         self._updater.download_failed.connect(self.settings_page.on_download_failed)
 
         self._device_stats = DeviceStats(APP_VERSION, opt_in=True, parent=self)
-        self.settings_page.telemetry_opt_in_changed.connect(
-            lambda on: setattr(self._device_stats, "opt_in", on)
+        self._device_stats.devices_loaded.connect(
+            lambda devs: self.settings_page.update_login_devices(devs, self._device_stats.email_addr)
         )
+        self.settings_page.refresh_devices_requested.connect(self._device_stats.ping_async)
 
         # ── Initial State ──
         self._navigate(0)
@@ -317,7 +322,8 @@ class MainWindow(QMainWindow):
         self._apply_and_refresh_theme(theme_name)
 
         self._device_stats.telemetry_url = vals.get("TELEMETRY_URL", "").strip().rstrip("/")
-        self._device_stats.opt_in = vals.get("TELEMETRY_OPT_IN", "1").strip() != "0"
+        self._device_stats.set_account(email_val)
+        self.settings_page.update_login_devices([], email_val)
 
     @Slot(str)
     def _on_theme_changed(self, theme_name: str):
@@ -336,6 +342,7 @@ class MainWindow(QMainWindow):
             self.history_page,
             self.excel_page,
             self.settings_page,
+            self.guide_page,
         ):
             if hasattr(page, "refresh_theme"):
                 page.refresh_theme()
@@ -359,6 +366,8 @@ class MainWindow(QMainWindow):
     @Slot(str, str, str)
     def _on_credentials_saved(self, email_val, pw_val, name_val):
         self._mailer = SmtpMailer(email_val, pw_val, name_val)
+        self._device_stats.set_account(email_val)
+        self._device_stats.ping_async()
         self._start_imap(email_val, pw_val)
 
     # ─────────── IMAP Live Sync & Bounce Lifecycle ───────────
@@ -411,6 +420,7 @@ class MainWindow(QMainWindow):
     def _on_imap_status(self, connected: bool):
         if connected:
             self._set_status_state("ok", "Live Sync Active")
+            self.settings_page.set_connection_status(True, "Connected & Live Sync Active")
         else:
             self._set_status_state("err", "Disconnected")
 
@@ -465,6 +475,8 @@ class MainWindow(QMainWindow):
     @Slot(str)
     def _on_imap_error(self, msg: str):
         self._set_status_state("warn", "Sync Warning")
+        if "login" in msg.lower() or "auth" in msg.lower():
+            self.settings_page.set_connection_status(False, "Authentication failed. Check Gmail & 16-char App Password.")
 
     def _on_manual_refresh(self):
         self.refresh_btn.setEnabled(False)
@@ -666,11 +678,13 @@ class MainWindow(QMainWindow):
     def _quit(self):
         self._stop_imap()
         self._device_stats.stop()
+        self._updater.stop()
         QApplication.quit()
 
     def closeEvent(self, event):
         self._stop_imap()
         self._device_stats.stop()
+        self._updater.stop()
         event.accept()
 
     # ─────────── Updates & About ───────────

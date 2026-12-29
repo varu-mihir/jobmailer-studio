@@ -78,6 +78,14 @@ _ICONS: dict[str, str] = {
     "gear": lambda: _svg(
         '<circle cx="12" cy="12" r="3.3"/>' + _gear_teeth(12, 12, 8.6, 11.2, 8, 2.6)
     ),
+    "book": (
+        '<path d="M4.5 5.5A2.5 2.5 0 0 1 7 3h12.5v16.5H7a2.5 2.5 0 0 0-2.5 2.5Z" stroke-linejoin="round"/>'
+        '<path d="M4.5 5.5V20M8.5 7.5h7M8.5 11h5" stroke-linecap="round"/>'
+    ),
+    "shield": (
+        '<path d="M12 3.2 19 6.2v5.4c0 4.6-3 8.4-7 9.6-4-1.2-7-5-7-9.6V6.2Z" stroke-linejoin="round"/>'
+        '<path d="M9.2 12.2l2 2 3.8-4" stroke-linecap="round" stroke-linejoin="round"/>'
+    ),
 
     # ── Actions / toolbar ──
     "refresh": (
