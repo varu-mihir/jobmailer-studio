@@ -41,6 +41,8 @@
 <p>
   <a href="#quick-download-no-coding-required">Download .EXE</a>
   &nbsp;&middot;&nbsp;
+  <a href="#screenshots--ui-showcase">Screenshots</a>
+  &nbsp;&middot;&nbsp;
   <a href="#features-at-a-glance">Features</a>
   &nbsp;&middot;&nbsp;
   <a href="#step-by-step-user-guide">User Guide</a>
@@ -51,6 +53,10 @@
   &nbsp;&middot;&nbsp;
   <a href="#troubleshooting--faq">FAQ</a>
 </p>
+
+<br />
+
+<img src="ui_images/01_dashboard_ocean_light.png" alt="JobMailer Studio Dashboard Preview" width="900" />
 
 </div>
 
@@ -104,6 +110,98 @@ flowchart LR
 | **Excel Preview & Export** | Live filterable ledger (by Status, Profile, Read state, or Search). Double-click any row to open its thread, or export a styled `.xlsx` report (`Applications Ledger`) with frozen headers and status badges. |
 | **Settings & Security** | Guided Google App Password setup, **Lavender Dusk** and **Ocean Breeze** themes (Light & Dark modes), configurable cooldown window (1–90 days), active Login Devices viewer, and in-app updater. |
 | **User Guide** | Built-in interactive walkthrough inside the app with quick navigation buttons to every workspace. |
+
+---
+
+## Screenshots & UI Showcase
+
+> Sample showcase populated with demo applications, multi-turn HR replies, bounce alerts, pinned contacts, and multiple job profiles.
+
+### Core Workspace
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <strong>Bulk Mailer &amp; Duplicate Guard</strong><br />
+      <sub>1-to-1 personalized outreach with cooldown protection</sub><br /><br />
+      <img src="ui_images/02_bulk_mailer.png" alt="Bulk Mailer" />
+    </td>
+    <td width="50%" align="center">
+      <strong>Job Profiles &amp; PDF Templates</strong><br />
+      <sub>Reusable role templates, signatures &amp; attached resumes</sub><br /><br />
+      <img src="ui_images/03_job_profiles.png" alt="Job Profiles" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <strong>Mail Threads — Live 3-Pane Chat</strong><br />
+      <sub>Multi-turn replies, unread counters, pins &amp; follow-ups</sub><br /><br />
+      <img src="ui_images/04_mail_threads_conversation.png" alt="Mail Threads Conversation" />
+    </td>
+    <td width="50%" align="center">
+      <strong>Bounce Detection &amp; Live Notifications</strong><br />
+      <sub>Automatic SMTP failure parsing &amp; clickable toast alerts</sub><br /><br />
+      <img src="ui_images/05_mail_threads_bounce_and_toast.png" alt="Bounce Detection and Toast" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <strong>Excel Preview &amp; Styled .XLSX Export</strong><br />
+      <sub>Live filterable ledger with color-coded status pills</sub><br /><br />
+      <img src="ui_images/06_excel_preview_export.png" alt="Excel Preview and Export" />
+    </td>
+    <td width="50%" align="center">
+      <strong>Settings, Login Devices &amp; Updates</strong><br />
+      <sub>App Password setup, active device security &amp; updater</sub><br /><br />
+      <img src="ui_images/07_settings_and_security.png" alt="Settings and Account Security" />
+    </td>
+  </tr>
+</table>
+
+### Themes, Modes &amp; Collapsible Sidebar
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <strong>Ocean Breeze — Dark Mode</strong><br /><br />
+      <img src="ui_images/09_dashboard_ocean_dark.png" alt="Ocean Breeze Dark Dashboard" />
+    </td>
+    <td width="50%" align="center">
+      <strong>Lavender Dusk — Light Mode</strong><br /><br />
+      <img src="ui_images/10_mail_threads_lavender_light.png" alt="Lavender Dusk Light Threads" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <strong>Lavender Dusk — Dark Mode</strong><br /><br />
+      <img src="ui_images/11_dashboard_lavender_dark.png" alt="Lavender Dusk Dark Dashboard" />
+    </td>
+    <td width="50%" align="center">
+      <strong>Collapsed Sidebar Mode</strong><br /><br />
+      <img src="ui_images/12_collapsed_sidebar_excel_dark.png" alt="Collapsed Sidebar Excel Ledger" />
+    </td>
+  </tr>
+</table>
+
+<details>
+<summary><strong>More Views: Built-in User Guide &amp; Google App Password Modal</strong></summary>
+
+<br />
+
+<table>
+  <tr>
+    <td width="62%" align="center">
+      <strong>Built-in Interactive User Guide</strong><br /><br />
+      <img src="ui_images/08_user_guide.png" alt="Interactive User Guide" />
+    </td>
+    <td width="38%" align="center">
+      <strong>Google App Password Guide</strong><br /><br />
+      <img src="ui_images/13_google_app_password_guide.png" alt="Google App Password Modal" />
+    </td>
+  </tr>
+</table>
+
+</details>
 
 ---
 
@@ -295,7 +393,8 @@ jobmailer-studio/
 ├── version_info.txt    # Windows executable metadata embedded into JobMailerStudio.exe
 ├── app_icon.ico        # Application window, taskbar, and .exe icon
 ├── requirements.txt    # Python package requirements
-└── assets/             # App icon PNG and M_v brand logos/badges for documentation
+├── assets/             # App icon PNG and M_v brand logos/badges for documentation
+└── ui_images/          # Showcase screenshots used in README documentation
 ```
 
 </details>

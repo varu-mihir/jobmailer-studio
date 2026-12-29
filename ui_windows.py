@@ -2552,6 +2552,13 @@ class ExcelManagerPage(QWidget):
         rows = em.fetch_filtered_data(status=st, profile_id=prof, read_filter=rd, search=search)
 
         self.count_lbl.setText(f"Showing {len(rows)} matching application{'s' if len(rows) != 1 else ''}")
+        for r in range(self.table.rowCount()):
+            w = self.table.cellWidget(r, 0)
+            if w:
+                w.hide()
+                self.table.removeCellWidget(r, 0)
+                w.deleteLater()
+        self.table.clearContents()
         self.table.setRowCount(len(rows))
 
         for r, m in enumerate(rows):
