@@ -10,10 +10,11 @@ Features:
 """
 
 import csv
-import os
 import random
 import re
+import smtplib
 import time
+import uuid
 from datetime import datetime
 from pathlib import Path
 
@@ -26,14 +27,13 @@ from PySide6.QtCore import (
     Slot,
     QThread,
 )
-from PySide6.QtGui import QFont, QColor, QIcon, QCursor, QDesktopServices
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QBoxLayout,
     QCheckBox,
     QComboBox,
     QDialog,
     QFileDialog,
-    QFormLayout,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -43,12 +43,11 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QMessageBox,
     QScrollArea,
     QSizePolicy,
-    QSpacerItem,
     QSpinBox,
     QSplitter,
-    QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
     QTextEdit,
@@ -56,139 +55,28 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+import config as cfg
 import database as db
 import excel_manager as em
 from styles import ThemeManager
 from icons import icon as make_icon, pixmap as make_pixmap
-from updater import APP_VERSION as _APP_VERSION_FOR_DISPLAY, read_local_manifest
-
-
-def _get_saved_sender_name() -> str:
-    """Return saved SENDER_NAME from .env, or 'Your Name' if empty."""
-    if db.ENV_PATH.is_file():
-        try:
-            with open(db.ENV_PATH, "r", encoding="utf-8") as fh:
-                for line in fh:
-                    line = line.strip()
-                    if line.startswith("SENDER_NAME="):
-                        val = line.partition("=")[2].strip().strip("'\"")
-                        if val:
-                            return val
-        except Exception:
-            pass
-    return "Your Name"
-
-
-def _snippet(text: str, length: int = 140) -> str:
-    t = (text or "").strip()
-    t = re.sub(r"\s+", " ", t)
-    return t[:length] + ("…" if len(t) > length else "")
-
-
-# ─────────────────────────────────────────────────────────────
-# 1. REUSABLE ATOMIC WIDGETS
-# ─────────────────────────────────────────────────────────────
-
-class StatCard(QFrame):
-    """Modern elevated metric card with dynamic theme support."""
-    def __init__(self, title: str, value: str = "0", sub: str = "", accent_key: str = "accent", parent=None):
-        super().__init__(parent)
-        self._accent_key = accent_key
-        self.setProperty("class", "card")
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(18, 16, 18, 16)
-        lay.setSpacing(6)
-
-        t_lbl = QLabel(title.upper(), self)
-        t_lbl.setProperty("class", "sectionHeader")
-        lay.addWidget(t_lbl)
-
-        self.v_lbl = QLabel(value, self)
-        lay.addWidget(self.v_lbl)
-
-        self.s_lbl = QLabel(sub, self)
-        self.s_lbl.setProperty("class", "dimText")
-        lay.addWidget(self.s_lbl)
-        self.refresh_theme()
-
-    def refresh_theme(self):
-        theme = ThemeManager.get_theme()
-        color = theme.get(self._accent_key, self._accent_key if self._accent_key.startswith("#") else theme["accent"])
-        self.v_lbl.setStyleSheet(f"font-size: 26px; font-weight: 700; color: {color};")
-
-    def set_value(self, val: str, sub: str = ""):
-        self.v_lbl.setText(str(val))
-        if sub:
-            self.s_lbl.setText(sub)
-
-
-class StatusBadgeWidget(QWidget):
-    """
-    Status Badge that hugs text naturally without artificial stretching.
-    Centered inside table cell with ample column breathing room.
-    """
-    def __init__(self, kind: str = "sent", text: str = "Sent", parent=None):
-        super().__init__(parent)
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
-
-        self.lbl = QLabel(text, self)
-        self.lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl.setFixedHeight(24)
-        self.lbl.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
-        self.set_kind(kind, text)
-        lay.addWidget(self.lbl)
-
-    def set_kind(self, kind: str, text: str = ""):
-        self._kind = (kind or "sent").lower()
-        if text:
-            self.lbl.setText(text)
-        kind_l = self._kind
-        theme = ThemeManager.get_theme()
-        if kind_l == "replied_back":
-            bg = theme["badge_in_bg"]
-            fg = theme["badge_in_fg"]
-            bd = theme["success"]
-        elif kind_l in ("replied", "reply"):
-            bg = theme["badge_rep_bg"]
-            fg = theme["badge_rep_fg"]
-            bd = theme["badge_rep_bd"]
-        elif kind_l in ("followup", "you_replied"):
-            bg = theme["badge_out_bg"]
-            fg = theme["badge_out_fg"]
-            bd = theme["badge_out_bd"]
-        elif kind_l in ("bounced", "bounce", "failed"):
-            bg = theme["badge_bnc_bg"]
-            fg = theme["badge_bnc_fg"]
-            bd = theme["badge_bnc_bd"]
-        elif kind_l == "new":
-            bg = theme["badge_new_bg"]
-            fg = theme["badge_new_fg"]
-            bd = theme["badge_new_bg"]
-        else:  # sent / pending
-            bg = theme["badge_sent_bg"]
-            fg = theme["badge_sent_fg"]
-            bd = theme["badge_sent_bd"]
-
-        self.lbl.setStyleSheet(
-            f"background: {bg}; color: {fg}; border: 1px solid {bd}; "
-            "border-radius: 12px; padding: 2px 12px; font-size: 11px; font-weight: 600;"
-        )
-
-
-BadgeLabel = StatusBadgeWidget
-
-
-def _make_avatar(letter: str, bg: str, fg: str, size: int = 38, parent=None) -> QLabel:
-    lbl = QLabel((letter or "?")[0].upper(), parent)
-    lbl.setFixedSize(size, size)
-    lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    lbl.setStyleSheet(
-        f"background: {bg}; color: {fg}; border: none; "
-        f"border-radius: {size // 2}px; font-size: {max(12, size // 3 + 1)}px; font-weight: 700;"
-    )
-    return lbl
+from device_info import PublicIpLookupWorker, get_local_device_info
+from updater import (
+    APP_VERSION as _APP_VERSION_FOR_DISPLAY,
+    is_signing_configured,
+    read_local_manifest,
+)
+from ui_dialogs import (
+    AppPasswordGuideDialog,
+    BulkPreviewDialog,
+    CsvImportPreviewDialog,
+    ScheduleBatchDialog,
+    StatusBadgeWidget,
+    _get_saved_sender_name,
+    _make_avatar,
+    _snippet,
+    render_email_for_recipient,
+)
 
 
 # ─────────────────────────────────────────────────────────────
@@ -331,22 +219,62 @@ class DashboardPage(QWidget):
         self.wait_hint.setProperty("class", "dimText")
         w_lay.addWidget(self.wait_hint)
 
+        fu_hdr = QLabel("Follow-up reminders", self.wait_card)
+        fu_hdr.setStyleSheet("font-size: 15px; font-weight: 700; margin-top: 8px;")
+        w_lay.addWidget(fu_hdr)
+
+        self.reminder_list_lay = QVBoxLayout()
+        self.reminder_list_lay.setSpacing(8)
+        w_lay.addLayout(self.reminder_list_lay)
+
+        pipe_hdr = QLabel("Application pipeline", self.wait_card)
+        pipe_hdr.setStyleSheet("font-size: 15px; font-weight: 700; margin-top: 8px;")
+        w_lay.addWidget(pipe_hdr)
+
+        self.pipeline_summary_lbl = QLabel("", self.wait_card)
+        self.pipeline_summary_lbl.setProperty("class", "subheading")
+        self.pipeline_summary_lbl.setWordWrap(True)
+        w_lay.addWidget(self.pipeline_summary_lbl)
+
         self.split_lay.addWidget(self.wait_card, 1)
 
-        # Right Card: Which profile gets replies + Latest replies
+        # Right Card: Analytics (Profile / Resume / Trend) + Latest replies
         self.right_card = QFrame()
         self.right_card.setProperty("class", "card")
         r_lay = QVBoxLayout(self.right_card)
         r_lay.setContentsMargins(22, 18, 22, 18)
         r_lay.setSpacing(14)
 
-        p_title = QLabel("Which profile gets replies", self.right_card)
+        p_head = QHBoxLayout()
+        p_title = QLabel("Reply analytics (human replies only)", self.right_card)
         p_title.setStyleSheet("font-size: 16.5px; font-weight: 700;")
-        r_lay.addWidget(p_title)
+        p_head.addWidget(p_title)
+        p_head.addStretch()
+
+        self.analytics_range_combo = QComboBox(self.right_card)
+        self.analytics_range_combo.addItem("All time", None)
+        self.analytics_range_combo.addItem("Last 7 days", 7)
+        self.analytics_range_combo.addItem("Last 30 days", 30)
+        self.analytics_range_combo.currentIndexChanged.connect(self.refresh)
+        p_head.addWidget(self.analytics_range_combo)
+        r_lay.addLayout(p_head)
 
         self.prof_bars_lay = QVBoxLayout()
         self.prof_bars_lay.setSpacing(12)
         r_lay.addLayout(self.prof_bars_lay)
+
+        res_title = QLabel("By resume version", self.right_card)
+        res_title.setStyleSheet("font-size: 14.5px; font-weight: 700;")
+        r_lay.addWidget(res_title)
+
+        self.resume_bars_lay = QVBoxLayout()
+        self.resume_bars_lay.setSpacing(8)
+        r_lay.addLayout(self.resume_bars_lay)
+
+        self.trend_summary_lbl = QLabel("", self.right_card)
+        self.trend_summary_lbl.setProperty("class", "dimText")
+        self.trend_summary_lbl.setWordWrap(True)
+        r_lay.addWidget(self.trend_summary_lbl)
 
         r_lay.addSpacing(4)
         lr_title = QLabel("Latest replies", self.right_card)
@@ -518,10 +446,38 @@ class DashboardPage(QWidget):
                 r_lay.addWidget(fu_btn)
                 self.wait_list_lay.addWidget(row_f)
 
+        # Follow-up reminders (stop automatically once human reply arrives or stage closes)
+        self._clear_layout(self.reminder_list_lay)
+        reminders = db.list_followup_reminders()[:4]
+        if not reminders:
+            empty_rem = QLabel("No follow-ups due right now.", self.wait_card)
+            empty_rem.setProperty("class", "dimText")
+            self.reminder_list_lay.addWidget(empty_rem)
+        else:
+            for rm in reminders:
+                rf = QFrame(self.wait_card)
+                rf.setProperty("class", "subItemCard")
+                rl = QHBoxLayout(rf)
+                rl.setContentsMargins(10, 8, 10, 8)
+                rl.setSpacing(8)
+                label_txt = rm.get("company") or rm.get("hr_name") or rm.get("recipient", "")
+                rl.addWidget(QLabel(f"{label_txt} • {rm.get('days_waiting', 0)}d waiting", rf), 1)
+                rv_btn = QPushButton("Review follow-up", rf)
+                rv_btn.setProperty("class", "btnSecondary btnCompact")
+                rv_btn.clicked.connect(lambda _ch=False, mail_id=rm["id"]: self.open_thread_requested.emit(mail_id))
+                rl.addWidget(rv_btn)
+                self.reminder_list_lay.addWidget(rf)
+
+        p_counts = db.pipeline_counts()
+        self.pipeline_summary_lbl.setText(
+            "  •  ".join(f"{st}: {cnt}" for st, cnt in p_counts.items())
+        )
+
         # Which profile gets replies (progress bars)
+        days_window = self.analytics_range_combo.currentData() if hasattr(self, "analytics_range_combo") else None
         self._clear_layout(self.prof_bars_lay)
         self._profile_bars.clear()
-        profiles = db.breakdown_by_profile()[:5]
+        profiles = db.breakdown_by_profile(days=days_window)[:5]
         if not profiles:
             empty_p = QLabel("Send applications with a Job Profile to see reply performance.", self.right_card)
             empty_p.setProperty("class", "dimText")
@@ -543,7 +499,7 @@ class DashboardPage(QWidget):
                 top_r = QHBoxLayout()
                 p_name = QLabel(p.get("label", "General"), p_wrap)
                 p_name.setStyleSheet(f"font-size: 13px; font-weight: 700; color: {theme['text']};")
-                p_cnt = QLabel(f"{rep} of {sent} replied", p_wrap)
+                p_cnt = QLabel(f"{rep} of {valid} valid ({pct:.0f}%)", p_wrap)
                 p_cnt.setStyleSheet(f"font-size: 12.5px; color: {theme['text_sub']};")
                 top_r.addWidget(p_name)
                 top_r.addStretch()
@@ -562,6 +518,30 @@ class DashboardPage(QWidget):
                 self._profile_bars.append(bar)
                 pw_lay.addWidget(bar)
                 self.prof_bars_lay.addWidget(p_wrap)
+
+        # Resume-version analytics & daily trend summary
+        self._clear_layout(self.resume_bars_lay)
+        res_rows = db.breakdown_by_resume(days=days_window)[:4]
+        if not res_rows:
+            empty_res = QLabel("No resume analytics yet.", self.right_card)
+            empty_res.setProperty("class", "dimText")
+            self.resume_bars_lay.addWidget(empty_res)
+        else:
+            for rr in res_rows:
+                r_lbl = QLabel(
+                    f"{rr['label']}: {rr['replied']} human repl{'y' if rr['replied'] == 1 else 'ies'} / "
+                    f"{rr['valid_sent']} valid ({rr['rate']:.1f}%)",
+                    self.right_card,
+                )
+                r_lbl.setProperty("class", "subheading")
+                self.resume_bars_lay.addWidget(r_lbl)
+
+        trend_days = db.breakdown_by_day(limit=7)
+        if trend_days:
+            recent_txt = "  |  ".join(f"{d['label'][5:]}: {d['sent']} sent ({d['replied']} rep)" for d in trend_days[:4])
+            self.trend_summary_lbl.setText(f"Recent days: {recent_txt}")
+        else:
+            self.trend_summary_lbl.setText("Recent daily trend will appear after sending.")
 
         # Latest replies list
         self._clear_layout(self.replies_list_lay)
@@ -619,38 +599,81 @@ class BulkSendWorker(QThread):
     progress_updated = Signal(int, int, str, str)  # current, total, recipient, message
     finished = Signal(int, int, int)              # sent_count, skipped_count, error_count
 
-    def __init__(self, mailer, recipients: list[dict], profile: dict, allow_override: bool, cooldown_days: int = 15):
+    def __init__(
+        self,
+        mailer,
+        recipients: list[dict],
+        profile: dict,
+        allow_override: bool,
+        cooldown_days: int = 15,
+        daily_limit: int | None = None,
+        delay_min: float | None = None,
+        delay_max: float | None = None,
+    ):
         super().__init__()
         self.mailer = mailer
         self.recipients = recipients
         self.profile = profile
         self.allow_override = allow_override
         self.cooldown_days = cooldown_days
+        scfg = db.get_sending_limits_config()
+        self.daily_limit = int(daily_limit if daily_limit is not None else scfg["daily_limit"])
+        self.delay_min = float(delay_min if delay_min is not None else scfg["delay_min"])
+        self.delay_max = float(max(self.delay_min, delay_max if delay_max is not None else scfg["delay_max"]))
         self._running = True
+        self._paused = False
 
     def stop(self):
         self._running = False
+
+    def pause(self):
+        self._paused = True
+
+    def resume(self):
+        self._paused = False
+
+    def is_paused(self) -> bool:
+        return self._paused
 
     def run(self):
         sent_count = 0
         skipped_count = 0
         error_count = 0
         total = len(self.recipients)
+        seen_in_batch: set[str] = set()
 
         for i, item in enumerate(self.recipients, 1):
+            while self._paused and self._running:
+                time.sleep(0.25)
             if not self._running:
                 break
 
+            # Enforce daily send cap across restarts & profiles in DB
+            quota = db.get_daily_send_status(self.daily_limit)
+            if quota["remaining"] <= 0:
+                skipped_count += (total - i + 1)
+                self.progress_updated.emit(
+                    i, total, "",
+                    f"Daily send limit reached ({quota['sent_today']}/{quota['limit']}). Queue paused/stopped.",
+                )
+                break
+
             email_addr = item.get("email", "").strip()
-            hr_name    = item.get("hr_name", "").strip()
-            company    = item.get("company", "").strip()
+            norm_email = email_addr.lower()
+            hr_name = item.get("hr_name", "").strip()
+            company = item.get("company", "").strip()
 
             if not email_addr or "@" not in email_addr:
                 skipped_count += 1
                 self.progress_updated.emit(i, total, email_addr, "Skipped (Invalid email format)")
                 continue
 
-            # Duplicate Guard Check
+            if norm_email in seen_in_batch:
+                skipped_count += 1
+                self.progress_updated.emit(i, total, email_addr, "Skipped (Duplicate in current batch)")
+                continue
+            seen_in_batch.add(norm_email)
+
             is_dup, reason, _ = db.check_duplicate(
                 recipient=email_addr,
                 profile_id=self.profile.get("id"),
@@ -662,17 +685,14 @@ class BulkSendWorker(QThread):
                 self.progress_updated.emit(i, total, email_addr, f"Skipped Duplicate: {reason}")
                 continue
 
-            # Personalize Subject and Body
-            subj_tpl = self.profile.get("subject", "")
-            body_tpl = self.profile.get("body", "")
-            footer_tpl = (self.profile.get("footer") or "").strip()
-
-            subj = subj_tpl.replace("{company}", company).replace("{hr_name}", hr_name or "Hiring Manager")
-            body = body_tpl.replace("{company}", company).replace("{hr_name}", hr_name or "Hiring Manager")
-
-            # Cleanly append footer / signature if present
-            if footer_tpl:
-                body = f"{body}\n\n-- \n{footer_tpl}"
+            rendered = render_email_for_recipient(
+                self.profile,
+                item,
+                leave_blank=bool(item.get("_leave_blank", False)),
+            )
+            subj = rendered["subject"]
+            body = rendered["body"]
+            role = rendered["role"]
 
             resume_file = self.profile.get("resume", "")
             resume_path = ""
@@ -681,7 +701,20 @@ class BulkSendWorker(QThread):
                 if target_p.is_file():
                     resume_path = str(target_p)
 
-            # Send Email
+            send_token = uuid.uuid4().hex[:16]
+            mail_id = db.create_pending_send(
+                recipient=email_addr,
+                hr_name=hr_name,
+                company=company,
+                profile_id=self.profile.get("id"),
+                profile_name=self.profile.get("name", "Ad-hoc"),
+                subject=subj,
+                body=body,
+                attachment=resume_file,
+                client_send_token=send_token,
+                role=role,
+            )
+
             try:
                 self.progress_updated.emit(i, total, email_addr, f"Sending 1-to-1 to {email_addr}...")
                 msg_id = self.mailer.send(
@@ -690,31 +723,43 @@ class BulkSendWorker(QThread):
                     body=body,
                     resume_path=resume_path,
                 )
-
-                # Record in database
-                db.add_sent_mail(
-                    recipient=email_addr,
-                    hr_name=hr_name,
-                    company=company,
-                    profile_id=self.profile.get("id"),
-                    profile_name=self.profile.get("name", "Ad-hoc"),
-                    subject=subj,
-                    body=body,
-                    message_id=msg_id,
-                    attachment=resume_file,
-                    sender=self.mailer.email,
-                )
+                try:
+                    db.finalize_pending_send(
+                        mail_id=mail_id,
+                        message_id=msg_id,
+                        sender=self.mailer.email,
+                        subject=subj,
+                        body=body,
+                        outcome="sent",
+                    )
+                except Exception as db_exc:
+                    self.progress_updated.emit(i, total, email_addr, f"Sent, DB update warning: {type(db_exc).__name__}")
                 sent_count += 1
                 self.progress_updated.emit(i, total, email_addr, f"Delivered to {email_addr}")
 
-            except Exception as exc:
+            except (smtplib.SMTPAuthenticationError, smtplib.SMTPRecipientsRefused, smtplib.SMTPSenderRefused) as exc:
+                db.finalize_pending_send(mail_id, "", self.mailer.email, subj, body, outcome="failed", error_msg=str(exc))
                 error_count += 1
-                self.progress_updated.emit(i, total, email_addr, f"Error: {exc}")
+                self.progress_updated.emit(i, total, email_addr, f"Send failed: {type(exc).__name__}")
+            except (TimeoutError, OSError, smtplib.SMTPException) as exc:
+                db.finalize_pending_send(
+                    mail_id, "", self.mailer.email, subj, body,
+                    outcome="unknown", error_msg=f"Ambiguous SMTP outcome: {type(exc).__name__}",
+                )
+                error_count += 1
+                self.progress_updated.emit(i, total, email_addr, f"Ambiguous SMTP outcome (marked Unknown): {type(exc).__name__}")
 
-            # Safe anti-spam jitter delay (3 to 5 seconds) before next email
             if i < total and self._running:
-                jitter = random.uniform(3.0, 5.0)
-                time.sleep(jitter)
+                jitter = random.uniform(self.delay_min, self.delay_max)
+                waited = 0.0
+                while waited < jitter and self._running:
+                    while self._paused and self._running:
+                        time.sleep(0.2)
+                    if not self._running:
+                        break
+                    step = min(0.25, jitter - waited)
+                    time.sleep(step)
+                    waited += step
 
         self.finished.emit(sent_count, skipped_count, error_count)
 
@@ -843,9 +888,12 @@ class BulkMailerPage(QWidget):
         lbl_hr.setProperty("class", "fieldLabel")
         lbl_co = QLabel("Company")
         lbl_co.setProperty("class", "fieldLabel")
+        lbl_ro = QLabel("Role")
+        lbl_ro.setProperty("class", "fieldLabel")
         add_grid.addWidget(lbl_em, 0, 0)
         add_grid.addWidget(lbl_hr, 0, 1)
         add_grid.addWidget(lbl_co, 0, 2)
+        add_grid.addWidget(lbl_ro, 0, 3)
 
         self.in_email = QLineEdit()
         self.in_email.setMinimumHeight(40)
@@ -862,6 +910,11 @@ class BulkMailerPage(QWidget):
         self.in_company.setPlaceholderText("Company")
         add_grid.addWidget(self.in_company, 1, 2)
 
+        self.in_role = QLineEdit()
+        self.in_role.setMinimumHeight(40)
+        self.in_role.setPlaceholderText("Role (optional)")
+        add_grid.addWidget(self.in_role, 1, 3)
+
         self.add_btn = QPushButton("  Add")
         self.add_btn.setIcon(make_icon("plus", ThemeManager.get_theme()["btn_text"]))
         self.add_btn.setIconSize(QSize(14, 14))
@@ -869,12 +922,13 @@ class BulkMailerPage(QWidget):
         self.add_btn.setMinimumHeight(40)
         self.add_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.add_btn.clicked.connect(self._add_single_recipient)
-        add_grid.addWidget(self.add_btn, 1, 3)
+        add_grid.addWidget(self.add_btn, 1, 4)
 
         add_grid.setColumnStretch(0, 3)
         add_grid.setColumnStretch(1, 2)
         add_grid.setColumnStretch(2, 2)
-        add_grid.setColumnStretch(3, 0)
+        add_grid.setColumnStretch(3, 2)
+        add_grid.setColumnStretch(4, 0)
         q_lay.addLayout(add_grid)
 
         # Secondary Actions: CSV & Clear
@@ -899,20 +953,25 @@ class BulkMailerPage(QWidget):
         self.clear_btn.clicked.connect(self._clear_recipients)
         btn_bar.addWidget(self.clear_btn)
 
+        self.daily_quota_lbl = QLabel("")
+        self.daily_quota_lbl.setProperty("class", "dimText")
+        btn_bar.addWidget(self.daily_quota_lbl)
+
         btn_bar.addStretch()
         q_lay.addLayout(btn_bar)
 
         # Recipient Table
-        self.queue_table = QTableWidget(0, 4)
-        self.queue_table.setMinimumHeight(240)
+        self.queue_table = QTableWidget(0, 5)
+        self.queue_table.setMinimumHeight(220)
         self.queue_table.setShowGrid(False)
-        self.queue_table.setHorizontalHeaderLabels(["Email", "Name", "Company", "Duplicate check"])
+        self.queue_table.setHorizontalHeaderLabels(["Email", "Name", "Company", "Role", "Duplicate check"])
         self.queue_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.queue_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         self.queue_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        self.queue_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
-        self.queue_table.setColumnWidth(3, 155)
-        self.queue_table.horizontalHeader().setMinimumSectionSize(80)
+        self.queue_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        self.queue_table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
+        self.queue_table.setColumnWidth(4, 145)
+        self.queue_table.horizontalHeader().setMinimumSectionSize(70)
         self.queue_table.verticalHeader().setDefaultSectionSize(46)
         self.queue_table.verticalHeader().setVisible(False)
         self.queue_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
@@ -945,7 +1004,7 @@ class BulkMailerPage(QWidget):
 
         btn_row = QHBoxLayout()
         btn_row.setSpacing(10)
-        self.send_btn = QPushButton("  Start Bulk Send (1-to-1 Safe Delivery)")
+        self.send_btn = QPushButton("  Preview & Start Bulk Send")
         self.send_btn.setIcon(make_icon("send", ThemeManager.get_theme()["btn_text"]))
         self.send_btn.setIconSize(QSize(15, 15))
         self.send_btn.setProperty("class", "btnPrimary")
@@ -953,6 +1012,22 @@ class BulkMailerPage(QWidget):
         self.send_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.send_btn.clicked.connect(self._start_sending)
         btn_row.addWidget(self.send_btn, 3)
+
+        self.schedule_btn = QPushButton("  Schedule")
+        self.schedule_btn.setIcon(make_icon("clock", ThemeManager.get_theme()["text"]))
+        self.schedule_btn.setIconSize(QSize(14, 14))
+        self.schedule_btn.setProperty("class", "btnSecondary")
+        self.schedule_btn.setMinimumHeight(40)
+        self.schedule_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.schedule_btn.clicked.connect(self._schedule_sending)
+        btn_row.addWidget(self.schedule_btn, 1)
+
+        self.pause_btn = QPushButton("  Pause")
+        self.pause_btn.setProperty("class", "btnSecondary")
+        self.pause_btn.setMinimumHeight(40)
+        self.pause_btn.setVisible(False)
+        self.pause_btn.clicked.connect(self._toggle_pause_sending)
+        btn_row.addWidget(self.pause_btn, 1)
 
         self.stop_btn = QPushButton("  Stop")
         self.stop_btn.setIcon(make_icon("x_circle", ThemeManager.get_theme()["danger"]))
@@ -964,6 +1039,26 @@ class BulkMailerPage(QWidget):
         btn_row.addWidget(self.stop_btn, 1)
 
         q_lay.addLayout(btn_row)
+
+        self.scheduled_lbl = QLabel("", self.recipients_card)
+        self.scheduled_lbl.setProperty("class", "dimText")
+        self.scheduled_lbl.setWordWrap(True)
+        q_lay.addWidget(self.scheduled_lbl)
+
+        self.sched_actions_row = QHBoxLayout()
+        self.btn_pause_sched = QPushButton("Pause/Resume Next Schedule", self.recipients_card)
+        self.btn_pause_sched.setProperty("class", "btnSecondary btnCompact")
+        self.btn_pause_sched.setVisible(False)
+        self.btn_pause_sched.clicked.connect(self._toggle_next_schedule)
+        self.sched_actions_row.addWidget(self.btn_pause_sched)
+
+        self.btn_cancel_sched = QPushButton("Cancel Next Schedule", self.recipients_card)
+        self.btn_cancel_sched.setProperty("class", "btnDanger btnCompact")
+        self.btn_cancel_sched.setVisible(False)
+        self.btn_cancel_sched.clicked.connect(self._cancel_next_schedule)
+        self.sched_actions_row.addWidget(self.btn_cancel_sched)
+        self.sched_actions_row.addStretch()
+        q_lay.addLayout(self.sched_actions_row)
 
         self.cards_lay.addWidget(self.recipients_card, 3)
         lay.addLayout(self.cards_lay, 1)
@@ -1022,6 +1117,44 @@ class BulkMailerPage(QWidget):
             self.profile_combo.addItem(p["name"], p)
         if not profiles:
             self.profile_combo.addItem("No Profiles Created Yet", None)
+        self._refresh_daily_and_schedule_ui()
+
+    def _refresh_daily_and_schedule_ui(self):
+        quota = db.get_daily_send_status()
+        if hasattr(self, "daily_quota_lbl"):
+            self.daily_quota_lbl.setText(f"Daily quota: {quota['sent_today']}/{quota['limit']} sent today")
+        batches = [b for b in db.list_scheduled_batches() if b.get("status") in ("pending", "paused", "missed")]
+        if hasattr(self, "scheduled_lbl"):
+            if batches:
+                b0 = batches[0]
+                self.scheduled_lbl.setText(
+                    f"Scheduled ({len(batches)}): Next [{b0['status']}] at {b0['scheduled_at']} ({b0['timezone_label']}) — {len(b0.get('recipients', []))} contacts"
+                )
+                self.btn_pause_sched.setVisible(b0["status"] in ("pending", "paused"))
+                self.btn_cancel_sched.setVisible(True)
+            else:
+                self.scheduled_lbl.setText("")
+                self.btn_pause_sched.setVisible(False)
+                self.btn_cancel_sched.setVisible(False)
+
+    def _toggle_next_schedule(self):
+        batches = [b for b in db.list_scheduled_batches() if b.get("status") in ("pending", "paused")]
+        if not batches:
+            return
+        b0 = batches[0]
+        new_st = "paused" if b0["status"] == "pending" else "pending"
+        db.update_scheduled_batch_status(b0["id"], new_st)
+        self._refresh_daily_and_schedule_ui()
+
+    def _cancel_next_schedule(self):
+        batches = [b for b in db.list_scheduled_batches() if b.get("status") in ("pending", "paused", "missed")]
+        if not batches:
+            return
+        b0 = batches[0]
+        ans = QMessageBox.question(self, "Cancel Scheduled Batch", f"Cancel scheduled batch for {b0['scheduled_at']}?")
+        if ans == QMessageBox.StandardButton.Yes:
+            db.update_scheduled_batch_status(b0["id"], "cancelled")
+            self._refresh_daily_and_schedule_ui()
 
     def _on_profile_selected(self):
         p = self.profile_combo.currentData()
@@ -1051,15 +1184,17 @@ class BulkMailerPage(QWidget):
         em = self.in_email.text().strip()
         hr = self.in_hr.text().strip()
         co = self.in_company.text().strip()
+        ro = self.in_role.text().strip()
         if not em or "@" not in em:
             self.status_lbl.setText("Please provide a valid email address.")
             self._apply_text_tone(self.status_lbl, "danger", bold=False, size=14)
             return
 
-        self._recipients.append({"email": em, "hr_name": hr, "company": co})
+        self._recipients.append({"email": em, "hr_name": hr, "company": co, "role": ro})
         self.in_email.clear()
         self.in_hr.clear()
         self.in_company.clear()
+        self.in_role.clear()
         self._refresh_table()
 
     def _import_csv(self):
@@ -1067,41 +1202,29 @@ class BulkMailerPage(QWidget):
         if not path:
             return
 
-        added = 0
         try:
-            with open(path, "r", encoding="utf-8-sig") as fh:
-                reader = csv.reader(fh)
-                header = [h.strip().lower() for h in next(reader, [])]
-                em_idx = -1
-                hr_idx = -1
-                co_idx = -1
+            parsed = em.parse_csv_contacts(path)
+            headers = parsed["headers"]
+            mapping = dict(parsed["mapping"])
+            raw_rows = parsed["raw_rows"]
 
-                for i, col in enumerate(header):
-                    if "email" in col or "mail" in col:
-                        em_idx = i
-                    elif "name" in col or "hr" in col or "recruiter" in col:
-                        hr_idx = i
-                    elif "company" in col or "firm" in col or "org" in col:
-                        co_idx = i
+            if parsed["ambiguous"] or len(headers) > 0:
+                dlg = CsvImportPreviewDialog(headers, raw_rows, mapping, parsed["reasons"], self)
+                if dlg.exec() != QDialog.DialogCode.Accepted:
+                    return
+                mapping = dlg.selected_mapping()
 
-                if em_idx == -1:
-                    em_idx = 0
-
-                for row in reader:
-                    if not row:
-                        continue
-                    em = row[em_idx].strip() if em_idx < len(row) else ""
-                    hr = row[hr_idx].strip() if hr_idx != -1 and hr_idx < len(row) else ""
-                    co = row[co_idx].strip() if co_idx != -1 and co_idx < len(row) else ""
-                    if em and "@" in em:
-                        self._recipients.append({"email": em, "hr_name": hr, "company": co})
-                        added += 1
+            contacts = em.apply_csv_mapping(raw_rows, mapping)
+            added = 0
+            for c in contacts:
+                self._recipients.append(c)
+                added += 1
 
             self.status_lbl.setText(f"Imported {added} contact(s) from CSV.")
             self._apply_text_tone(self.status_lbl, "success", bold=False, size=14)
             self._refresh_table()
 
-        except Exception as exc:
+        except (OSError, csv.Error, ValueError) as exc:
             self.status_lbl.setText(f"Failed to parse CSV: {exc}")
             self._apply_text_tone(self.status_lbl, "danger", bold=False, size=14)
 
@@ -1114,10 +1237,10 @@ class BulkMailerPage(QWidget):
     def _refresh_table(self):
         self.count_lbl.setText(f"{len(self._recipients)} contacts queued")
         for r in range(self.queue_table.rowCount()):
-            w = self.queue_table.cellWidget(r, 3)
+            w = self.queue_table.cellWidget(r, 4)
             if w:
                 w.hide()
-                self.queue_table.removeCellWidget(r, 3)
+                self.queue_table.removeCellWidget(r, 4)
                 w.deleteLater()
         self.queue_table.clearContents()
         self.queue_table.setRowCount(len(self._recipients))
@@ -1125,13 +1248,16 @@ class BulkMailerPage(QWidget):
             it_em = QTableWidgetItem(item.get("email", ""))
             it_hr = QTableWidgetItem(item.get("hr_name", "") or "-")
             it_co = QTableWidgetItem(item.get("company", "") or "-")
+            it_ro = QTableWidgetItem(item.get("role", "") or "-")
 
             it_hr.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             it_co.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            it_ro.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
 
             self.queue_table.setItem(r, 0, it_em)
             self.queue_table.setItem(r, 1, it_hr)
             self.queue_table.setItem(r, 2, it_co)
+            self.queue_table.setItem(r, 3, it_ro)
 
         self._check_duplicates_in_queue()
 
@@ -1142,10 +1268,10 @@ class BulkMailerPage(QWidget):
         cooldown = db.get_cooldown_days()
 
         for r, item in enumerate(self._recipients):
-            old_w = self.queue_table.cellWidget(r, 3)
+            old_w = self.queue_table.cellWidget(r, 4)
             if old_w:
                 old_w.hide()
-                self.queue_table.removeCellWidget(r, 3)
+                self.queue_table.removeCellWidget(r, 4)
                 old_w.deleteLater()
             em = item.get("email", "")
             is_dup, reason, _ = db.check_duplicate(em, profile_id=p_id, cooldown_days=cooldown)
@@ -1155,7 +1281,7 @@ class BulkMailerPage(QWidget):
                 badge.setToolTip(reason)
             else:
                 badge = StatusBadgeWidget("replied", "Ready")
-            self.queue_table.setCellWidget(r, 3, badge)
+            self.queue_table.setCellWidget(r, 4, badge)
 
         total_n = len(self._recipients)
         self.count_lbl.setText(
@@ -1169,13 +1295,24 @@ class BulkMailerPage(QWidget):
         else:
             self.warning_banner.setVisible(False)
 
-    def _start_sending(self):
-        if not self._recipients:
+    def is_sending(self) -> bool:
+        return bool(self._worker and self._worker.isRunning())
+
+    def stop_and_wait(self, timeout_ms: int = 4000) -> None:
+        if self._worker and self._worker.isRunning():
+            self._worker.stop()
+            self._worker.wait(timeout_ms)
+
+    def _start_sending(self, skip_preview: bool = False, profile_override: dict | None = None, recipients_override: list[dict] | None = None, allow_override_flag: bool | None = None):
+        if self.is_sending():
+            return
+        recs = list(recipients_override) if recipients_override is not None else list(self._recipients)
+        if not recs:
             self.status_lbl.setText("Please add at least one recipient to the queue.")
             self._apply_text_tone(self.status_lbl, "danger", bold=False, size=14)
             return
 
-        profile = self.profile_combo.currentData()
+        profile = profile_override or self.profile_combo.currentData()
         if not profile:
             self.status_lbl.setText("Please select a valid Job Profile.")
             self._apply_text_tone(self.status_lbl, "danger", bold=False, size=14)
@@ -1187,22 +1324,88 @@ class BulkMailerPage(QWidget):
             self._apply_text_tone(self.status_lbl, "danger", bold=False, size=14)
             return
 
+        quota = db.get_daily_send_status()
+        if quota["remaining"] <= 0:
+            self.status_lbl.setText(
+                f"Daily send limit reached ({quota['sent_today']}/{quota['limit']}). Increase limit in Settings or try tomorrow."
+            )
+            self._apply_text_tone(self.status_lbl, "danger", bold=False, size=14)
+            return
+
+        if not skip_preview:
+            prev_dlg = BulkPreviewDialog(profile, recs, self)
+            if prev_dlg.exec() != QDialog.DialogCode.Accepted:
+                return
+            recs = prev_dlg.final_recipients()
+            if not recs:
+                return
+
         self.send_btn.setEnabled(False)
+        self.schedule_btn.setEnabled(False)
+        self.pause_btn.setVisible(True)
+        self.pause_btn.setText("  Pause")
         self.stop_btn.setVisible(True)
         self.progress_bar.setVisible(True)
-        self.progress_bar.setRange(0, len(self._recipients))
+        self.progress_bar.setRange(0, len(recs))
         self.progress_bar.setValue(0)
 
+        use_override = self.chk_override.isChecked() if allow_override_flag is None else bool(allow_override_flag)
         self._worker = BulkSendWorker(
             mailer=mailer,
-            recipients=list(self._recipients),
+            recipients=recs,
             profile=profile,
-            allow_override=self.chk_override.isChecked(),
+            allow_override=use_override,
             cooldown_days=db.get_cooldown_days(),
         )
         self._worker.progress_updated.connect(self._on_worker_progress)
         self._worker.finished.connect(self._on_worker_finished)
         self._worker.start()
+
+    def _schedule_sending(self):
+        if not self._recipients:
+            self.status_lbl.setText("Add recipients first before scheduling.")
+            self._apply_text_tone(self.status_lbl, "danger", bold=False, size=14)
+            return
+        profile = self.profile_combo.currentData()
+        if not profile:
+            self.status_lbl.setText("Please select a valid Job Profile.")
+            self._apply_text_tone(self.status_lbl, "danger", bold=False, size=14)
+            return
+
+        prev_dlg = BulkPreviewDialog(profile, self._recipients, self)
+        if prev_dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        recs = prev_dlg.final_recipients()
+        if not recs:
+            return
+
+        sdlg = ScheduleBatchDialog(self)
+        if sdlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        sched_at, tz_name, notes = sdlg.scheduled_info()
+        db.create_scheduled_batch(
+            profile_id=profile.get("id"),
+            recipients=recs,
+            scheduled_at=sched_at,
+            timezone_label=tz_name,
+            allow_override=self.chk_override.isChecked(),
+            notes=notes,
+        )
+        self.status_lbl.setText(f"Batch scheduled for {sched_at} ({tz_name}).")
+        self._apply_text_tone(self.status_lbl, "success", bold=True, size=14)
+        self._refresh_daily_and_schedule_ui()
+
+    def _toggle_pause_sending(self):
+        if not self._worker:
+            return
+        if self._worker.is_paused():
+            self._worker.resume()
+            self.pause_btn.setText("  Pause")
+            self.status_lbl.setText("Resuming send queue…")
+        else:
+            self._worker.pause()
+            self.pause_btn.setText("  Resume")
+            self.status_lbl.setText("Send queue paused.")
 
     def _stop_sending(self):
         if self._worker:
@@ -1217,17 +1420,20 @@ class BulkMailerPage(QWidget):
 
     def _on_worker_finished(self, sent, skipped, errors):
         self.send_btn.setEnabled(True)
+        self.schedule_btn.setEnabled(True)
+        self.pause_btn.setVisible(False)
         self.stop_btn.setVisible(False)
         self._worker = None
 
         summary = f"Finished dispatching: {sent} sent successfully."
         if skipped > 0:
-            summary += f" ({skipped} duplicate{'s' if skipped != 1 else ''} skipped)."
+            summary += f" ({skipped} skipped)."
         if errors > 0:
             summary += f" ({errors} error{'s' if errors != 1 else ''})."
 
         self.status_lbl.setText(summary)
         self._apply_text_tone(self.status_lbl, "success", bold=True, size=14)
+        self._refresh_daily_and_schedule_ui()
         self.send_complete.emit()
 
 
@@ -1300,7 +1506,7 @@ class JobProfilesPage(QWidget):
 
         # Subject Template
         sender_sample = _get_saved_sender_name()
-        lbl_s = QLabel("Subject, supports {company} and {hr_name}")
+        lbl_s = QLabel("Subject, supports {company}, {hr_name}, and {role}")
         lbl_s.setProperty("class", "fieldLabel")
         r_lay.addWidget(lbl_s)
         self.in_subj = QLineEdit()
@@ -1660,9 +1866,10 @@ class StructuredMessageCard(QFrame):
         b_lay.setContentsMargins(12, 10, 12, 8)
         b_lay.setSpacing(6)
 
-        # Main message content (isolated from old quoted email)
+        # Main message content (isolated from old quoted email, strictly plain text)
         body_text = QLabel(self.clean_body, self.body_container)
         body_text.setObjectName("msgBodyText")
+        body_text.setTextFormat(Qt.TextFormat.PlainText)
         body_text.setWordWrap(True)
         body_text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         b_lay.addWidget(body_text)
@@ -1681,6 +1888,7 @@ class StructuredMessageCard(QFrame):
 
             self.quote_box = QLabel(self.quoted_body, self.quote_widget)
             self.quote_box.setObjectName("msgQuoteBox")
+            self.quote_box.setTextFormat(Qt.TextFormat.PlainText)
             self.quote_box.setWordWrap(True)
             self.quote_box.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             self.quote_box.setVisible(False)
@@ -1868,6 +2076,54 @@ class ThreadFeedItem(QFrame):
         super().mouseReleaseEvent(event)
 
 
+class FollowupSendWorker(QThread):
+    finished_send = Signal(bool, int, str)  # ok, mail_id, message
+
+    def __init__(
+        self,
+        mailer,
+        mail_id: int,
+        to_email: str,
+        subject: str,
+        body: str,
+        resume_path: str = "",
+        in_reply_to: str = "",
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.mailer = mailer
+        self.mail_id = mail_id
+        self.to_email = to_email
+        self.subject = subject
+        self.body = body
+        self.resume_path = resume_path
+        self.in_reply_to = in_reply_to
+
+    def run(self):
+        try:
+            msg_id = self.mailer.send(
+                to_email=self.to_email,
+                subject=self.subject,
+                body=self.body,
+                resume_path=self.resume_path,
+                in_reply_to=self.in_reply_to,
+                references=self.in_reply_to,
+            )
+            db.add_message(
+                mail_id=self.mail_id,
+                direction="out",
+                kind="followup",
+                message_id=msg_id,
+                sender=self.mailer.email,
+                subject=self.subject,
+                body=self.body,
+                ts=db.now_str(),
+            )
+            self.finished_send.emit(True, self.mail_id, "Follow-up sent in thread!")
+        except (OSError, smtplib.SMTPException, TimeoutError) as exc:
+            self.finished_send.emit(False, self.mail_id, f"Failed: {type(exc).__name__}")
+
+
 class MailHistoryPage(QWidget):
     thread_updated = Signal()
 
@@ -1877,6 +2133,7 @@ class MailHistoryPage(QWidget):
         self._current_mail_id = None
         self._active_status_filter = "all"
         self._feed_widgets: list[ThreadFeedItem] = []
+        self._followup_worker: FollowupSendWorker | None = None
 
         self.setObjectName("mailHistoryPage")
         lay = QVBoxLayout(self)
@@ -1915,7 +2172,8 @@ class MailHistoryPage(QWidget):
             (0, 3, "pending",      "Pending"),
             (1, 0, "followup",     "You Replied"),
             (1, 1, "replied_back", "Replied Back"),
-            (1, 2, "bounced",      "Bounced"),
+            (1, 2, "auto_reply",   "Auto-Reply"),
+            (1, 3, "bounced",      "Bounced"),
         ]
         for r, c, key, text in pill_defs:
             btn = QPushButton(text)
@@ -1932,6 +2190,13 @@ class MailHistoryPage(QWidget):
         self.prof_filter.addItem("All Job Profiles", None)
         self.prof_filter.currentIndexChanged.connect(self._on_filter_changed)
         feed_lay.addWidget(self.prof_filter)
+
+        self.needs_review_btn = QPushButton("Needs Review (0)")
+        self.needs_review_btn.setProperty("class", "btnSecondary btnCompact")
+        self.needs_review_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.needs_review_btn.setVisible(False)
+        self.needs_review_btn.clicked.connect(self._open_needs_review_dialog)
+        feed_lay.addWidget(self.needs_review_btn)
 
         # Scrollable Feed Container
         self.feed_scroll = QScrollArea()
@@ -2001,6 +2266,28 @@ class MailHistoryPage(QWidget):
         ch_lay.addWidget(self.handled_btn)
 
         chat_lay.addWidget(self.chat_header)
+
+        # Pipeline Stage & Notes Strip
+        self.pipeline_bar = QFrame()
+        self.pipeline_bar.setProperty("class", "card")
+        self.pipeline_bar.setVisible(False)
+        pb_lay = QHBoxLayout(self.pipeline_bar)
+        pb_lay.setContentsMargins(14, 8, 14, 8)
+        pb_lay.setSpacing(8)
+        pb_lay.addWidget(QLabel("Stage:", self.pipeline_bar))
+        self.stage_combo = QComboBox(self.pipeline_bar)
+        for st in db.PIPELINE_STAGES:
+            self.stage_combo.addItem(st, st)
+        self.stage_combo.currentIndexChanged.connect(self._on_stage_changed)
+        pb_lay.addWidget(self.stage_combo)
+        self.notes_in = QLineEdit(self.pipeline_bar)
+        self.notes_in.setPlaceholderText("Add interview/application notes…")
+        pb_lay.addWidget(self.notes_in, 1)
+        self.save_notes_btn = QPushButton("Save Notes", self.pipeline_bar)
+        self.save_notes_btn.setProperty("class", "btnSecondary btnCompact")
+        self.save_notes_btn.clicked.connect(self._save_thread_notes)
+        pb_lay.addWidget(self.save_notes_btn)
+        chat_lay.addWidget(self.pipeline_bar)
 
         # Scrollable Chat Conversation Area
         self.chat_scroll = QScrollArea()
@@ -2118,6 +2405,10 @@ class MailHistoryPage(QWidget):
         prof_id = self.prof_filter.currentData()
         mails = db.list_mails(search=search, status=self._active_status_filter, profile_id=prof_id)
         self._update_unread_pill_label()
+        pending_rev = db.list_needs_review("pending")
+        if hasattr(self, "needs_review_btn"):
+            self.needs_review_btn.setText(f"Needs Review ({len(pending_rev)})")
+            self.needs_review_btn.setVisible(len(pending_rev) > 0)
 
         self._feed_widgets.clear()
         for m in mails:
@@ -2194,6 +2485,16 @@ class MailHistoryPage(QWidget):
         self.handled_btn.setIcon(make_icon("check", ThemeManager.get_theme()["success" if is_handled else "text"]))
         self.handled_btn.setVisible(replied)
 
+        if hasattr(self, "pipeline_bar"):
+            self.pipeline_bar.setVisible(True)
+            cur_stage = mail.get("pipeline_stage") or "Applied"
+            self.stage_combo.blockSignals(True)
+            s_idx = self.stage_combo.findData(cur_stage)
+            if s_idx != -1:
+                self.stage_combo.setCurrentIndex(s_idx)
+            self.stage_combo.blockSignals(False)
+            self.notes_in.setText(mail.get("notes") or "")
+
         # Clear Chat Messages with immediate hide & detach
         while self.chat_messages_lay.count() > 1:
             child = self.chat_messages_lay.takeAt(0)
@@ -2245,6 +2546,105 @@ class MailHistoryPage(QWidget):
         else:
             self._load_feed_list()
 
+    def _open_needs_review_dialog(self):
+        pending = db.list_needs_review("pending")
+        if not pending:
+            self._load_feed_list()
+            return
+        theme = ThemeManager.get_theme()
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Ambiguous Emails — Needs Review")
+        dlg.setMinimumSize(620, 440)
+        dlg.setStyleSheet(f"QDialog{{background: {theme['bg']}; color: {theme['text']};}}")
+        lay = QVBoxLayout(dlg)
+        lay.setContentsMargins(20, 18, 20, 18)
+        lay.setSpacing(10)
+
+        info = QLabel(
+            "These messages were not auto-linked because thread headers were missing or the sender/subject was ambiguous.",
+            dlg,
+        )
+        info.setWordWrap(True)
+        lay.addWidget(info)
+
+        scroll = QScrollArea(dlg)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        inner = QWidget()
+        in_lay = QVBoxLayout(inner)
+        in_lay.setSpacing(8)
+        all_mails = db.list_mails()[:50]
+
+        for rev in pending:
+            card = QFrame(inner)
+            card.setProperty("class", "card")
+            c_lay = QVBoxLayout(card)
+            c_lay.setContentsMargins(14, 12, 14, 12)
+            c_lay.setSpacing(6)
+            c_lay.addWidget(QLabel(f"From: {rev.get('sender', '')}  |  Subject: {rev.get('subject', '')}", card))
+            r_lbl = QLabel(f"Reason: {rev.get('reason', '')}\nPreview: {rev.get('snippet', '')}", card)
+            r_lbl.setWordWrap(True)
+            c_lay.addWidget(r_lbl)
+
+            row = QHBoxLayout()
+            combo = QComboBox(card)
+            for m in all_mails:
+                combo.addItem(f"{m.get('recipient')} — {m.get('subject', '')[:40]}", m["id"])
+            if rev.get("candidate_mail_id"):
+                idx = combo.findData(rev["candidate_mail_id"])
+                if idx != -1:
+                    combo.setCurrentIndex(idx)
+            row.addWidget(combo, 1)
+
+            btn_link = QPushButton("Link as Reply", card)
+            btn_link.setProperty("class", "btnPrimary btnCompact")
+            btn_link.clicked.connect(
+                lambda _ch=False, rid=rev["id"], cb=combo, c=card: (
+                    db.resolve_needs_review(rid, "link", cb.currentData()),
+                    c.setVisible(False),
+                    self._load_feed_list(),
+                    self.thread_updated.emit(),
+                )
+            )
+            row.addWidget(btn_link)
+
+            btn_dis = QPushButton("Dismiss", card)
+            btn_dis.setProperty("class", "btnSecondary btnCompact")
+            btn_dis.clicked.connect(
+                lambda _ch=False, rid=rev["id"], c=card: (
+                    db.resolve_needs_review(rid, "dismiss"),
+                    c.setVisible(False),
+                    self._load_feed_list(),
+                )
+            )
+            row.addWidget(btn_dis)
+            c_lay.addLayout(row)
+            in_lay.addWidget(card)
+        in_lay.addStretch()
+        scroll.setWidget(inner)
+        lay.addWidget(scroll, 1)
+
+        close_b = QPushButton("Close", dlg)
+        close_b.setProperty("class", "btnSecondary")
+        close_b.clicked.connect(dlg.accept)
+        lay.addWidget(close_b, 0, Qt.AlignmentFlag.AlignRight)
+        dlg.exec()
+
+    def _on_stage_changed(self):
+        if not self._current_mail_id:
+            return
+        stage = self.stage_combo.currentData()
+        if stage:
+            db.update_pipeline_stage(self._current_mail_id, stage)
+            self.thread_updated.emit()
+
+    def _save_thread_notes(self):
+        if not self._current_mail_id:
+            return
+        db.update_mail_notes(self._current_mail_id, self.notes_in.text().strip())
+        self.reply_status_lbl.setText("Notes saved.")
+        self.thread_updated.emit()
+
     def _toggle_current_pin(self):
         if self._current_mail_id:
             now_pinned = db.toggle_pin(self._current_mail_id)
@@ -2263,8 +2663,15 @@ class MailHistoryPage(QWidget):
             self.thread_updated.emit()
             self._load_feed_list()
 
+    def is_sending(self) -> bool:
+        return bool(self._followup_worker and self._followup_worker.isRunning())
+
+    def stop_and_wait(self, timeout_ms: int = 3000) -> None:
+        if self._followup_worker and self._followup_worker.isRunning():
+            self._followup_worker.wait(timeout_ms)
+
     def _send_followup(self):
-        if not self._current_mail_id:
+        if not self._current_mail_id or self.is_sending() or not self.send_reply_btn.isEnabled():
             return
 
         theme = ThemeManager.get_theme()
@@ -2281,9 +2688,10 @@ class MailHistoryPage(QWidget):
             return
 
         mail = db.get_mail(self._current_mail_id)
+        if not mail:
+            return
         messages = db.get_thread(self._current_mail_id)
 
-        # Thread awareness: find latest message id for In-Reply-To
         last_mid = ""
         for m in reversed(messages):
             if m.get("message_id"):
@@ -2294,7 +2702,6 @@ class MailHistoryPage(QWidget):
         if not subj.lower().startswith("re:"):
             subj = f"Re: {subj}"
 
-        # Check if profile has signature footer
         if mail.get("profile_id"):
             prof = db.get_profile(mail["profile_id"])
             if prof and prof.get("footer"):
@@ -2308,37 +2715,38 @@ class MailHistoryPage(QWidget):
             if p.is_file():
                 resume_path = str(p)
 
-        try:
-            msg_id = mailer.send(
-                to_email=mail.get("recipient"),
-                subject=subj,
-                body=text,
-                resume_path=resume_path,
-                in_reply_to=last_mid,
-                references=last_mid,
-            )
+        self.send_reply_btn.setEnabled(False)
+        self.reply_status_lbl.setText("Sending follow-up…")
+        self.reply_status_lbl.setStyleSheet(f"font-size: 13px; font-weight: 600; color: {theme['accent']};")
 
-            # Record message
-            db.add_message(
-                mail_id=self._current_mail_id,
-                direction="out",
-                kind="followup",
-                message_id=msg_id,
-                sender=mailer.email,
-                subject=subj,
-                body=text,
-                ts=db.now_str(),
-            )
+        self._followup_worker = FollowupSendWorker(
+            mailer=mailer,
+            mail_id=self._current_mail_id,
+            to_email=mail.get("recipient"),
+            subject=subj,
+            body=text,
+            resume_path=resume_path,
+            in_reply_to=last_mid,
+            parent=self,
+        )
+        self._followup_worker.finished_send.connect(self._on_followup_finished)
+        self._followup_worker.start()
 
+    @Slot(bool, int, str)
+    def _on_followup_finished(self, ok: bool, mail_id: int, message: str):
+        theme = ThemeManager.get_theme()
+        self.send_reply_btn.setEnabled(True)
+        self._followup_worker = None
+        if ok:
             self.reply_text.clear()
-            self.reply_status_lbl.setText("Follow-up sent in thread!")
+            self.reply_status_lbl.setText(message)
             self.reply_status_lbl.setStyleSheet(f"font-size: 13px; font-weight: 600; color: {theme['success']};")
-            self.load_thread(self._current_mail_id, emit_signal=True, force_reload=True)
+            if self._current_mail_id == mail_id:
+                self.load_thread(mail_id, emit_signal=True, force_reload=True)
             self._load_feed_list()
             self.thread_updated.emit()
-
-        except Exception as exc:
-            self.reply_status_lbl.setText(f"Failed: {exc}")
+        else:
+            self.reply_status_lbl.setText(message)
             self.reply_status_lbl.setStyleSheet(f"font-size: 13px; font-weight: 600; color: {theme['danger']};")
 
 
@@ -2423,34 +2831,36 @@ class ExcelManagerPage(QWidget):
         lay.addLayout(sum_row)
 
         # Live Preview Table (Fits cleanly inside viewport, scrolls horizontally only if very narrow)
-        self.table = QTableWidget(0, 9)
+        self.table = QTableWidget(0, 10)
         self.table.setMinimumWidth(0)
         self.table.setShowGrid(False)
         self.table.setSizeAdjustPolicy(QTableWidget.SizeAdjustPolicy.AdjustIgnored)
         self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.table.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.table.setHorizontalHeaderLabels([
-            "Status", "Recipient", "HR Name", "Company", "Profile",
+            "Status", "Stage", "Recipient", "HR Name", "Company", "Profile",
             "Sent At", "Replied At", "Read", "Latest Snippet"
         ])
         hdr = self.table.horizontalHeader()
         hdr.setMinimumSectionSize(60)
         hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
         self.table.setColumnWidth(0, 108)
-        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
-        self.table.setColumnWidth(2, 95)
+        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
+        self.table.setColumnWidth(1, 92)
+        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
-        self.table.setColumnWidth(3, 100)
+        self.table.setColumnWidth(3, 95)
         hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.Interactive)
-        self.table.setColumnWidth(4, 88)
+        self.table.setColumnWidth(4, 100)
         hdr.setSectionResizeMode(5, QHeaderView.ResizeMode.Interactive)
-        self.table.setColumnWidth(5, 132)
+        self.table.setColumnWidth(5, 88)
         hdr.setSectionResizeMode(6, QHeaderView.ResizeMode.Interactive)
         self.table.setColumnWidth(6, 132)
-        hdr.setSectionResizeMode(7, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(7, 68)
-        hdr.setSectionResizeMode(8, QHeaderView.ResizeMode.Stretch)
+        hdr.setSectionResizeMode(7, QHeaderView.ResizeMode.Interactive)
+        self.table.setColumnWidth(7, 132)
+        hdr.setSectionResizeMode(8, QHeaderView.ResizeMode.Fixed)
+        self.table.setColumnWidth(8, 68)
+        hdr.setSectionResizeMode(9, QHeaderView.ResizeMode.Stretch)
         self.table.verticalHeader().setDefaultSectionSize(44)
         self.table.verticalHeader().setVisible(False)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
@@ -2567,6 +2977,7 @@ class ExcelManagerPage(QWidget):
             tag_kind, tag_text = db.get_thread_tag(m)
             badge_widget = StatusBadgeWidget(tag_kind, tag_text)
 
+            it_st = QTableWidgetItem(m.get("pipeline_stage") or "Applied")
             it_em = QTableWidgetItem(m.get("recipient", ""))
             it_em.setData(Qt.ItemDataRole.UserRole, m["id"])
             it_hr = QTableWidgetItem(m.get("hr_name", "") or "-")
@@ -2581,24 +2992,25 @@ class ExcelManagerPage(QWidget):
             it_rd = QTableWidgetItem(is_read)
             it_sn = QTableWidgetItem(m.get("bounce_reason") if m_st == "Bounced" else (m.get("reply_snippet") or "-"))
 
-            for it in (it_hr, it_co, it_pr, it_sa, it_ra, it_rd):
+            for it in (it_st, it_hr, it_co, it_pr, it_sa, it_ra, it_rd):
                 it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
 
             self.table.setCellWidget(r, 0, badge_widget)
-            self.table.setItem(r, 1, it_em)
-            self.table.setItem(r, 2, it_hr)
-            self.table.setItem(r, 3, it_co)
-            self.table.setItem(r, 4, it_pr)
-            self.table.setItem(r, 5, it_sa)
-            self.table.setItem(r, 6, it_ra)
-            self.table.setItem(r, 7, it_rd)
-            self.table.setItem(r, 8, it_sn)
+            self.table.setItem(r, 1, it_st)
+            self.table.setItem(r, 2, it_em)
+            self.table.setItem(r, 3, it_hr)
+            self.table.setItem(r, 4, it_co)
+            self.table.setItem(r, 5, it_pr)
+            self.table.setItem(r, 6, it_sa)
+            self.table.setItem(r, 7, it_ra)
+            self.table.setItem(r, 8, it_rd)
+            self.table.setItem(r, 9, it_sn)
 
     def _on_row_double_clicked(self, item):
         row = item.row()
-        item1 = self.table.item(row, 1)
-        if item1:
-            mail_id = item1.data(Qt.ItemDataRole.UserRole)
+        item2 = self.table.item(row, 2)
+        if item2:
+            mail_id = item2.data(Qt.ItemDataRole.UserRole)
             if mail_id:
                 self.open_thread_requested.emit(mail_id)
 
@@ -2611,10 +3023,13 @@ class ExcelManagerPage(QWidget):
         st, prof, rd, search = self._get_filter_params()
         theme = ThemeManager.get_theme()
         try:
-            saved_path = em.export_to_excel(path, status=st, profile_id=prof, read_filter=rd, search=search)
-            self.export_status.setText(f"Exported to {Path(saved_path).name}")
+            rep = em.export_to_excel_with_report(path, status=st, profile_id=prof, read_filter=rd, search=search)
+            note = f"Exported {rep['exported']} rows to {Path(rep['filepath']).name}"
+            if rep["skipped"]:
+                note += f" ({rep['skipped']} skipped)"
+            self.export_status.setText(note)
             self.export_status.setStyleSheet(f"color: {theme['success']}; font-weight: 600; font-size: 13px;")
-        except Exception as exc:
+        except (OSError, ValueError) as exc:
             self.export_status.setText(f"Export failed: {exc}")
             self.export_status.setStyleSheet(f"color: {theme['danger']}; font-weight: 600; font-size: 13px;")
 
@@ -2636,163 +3051,23 @@ def format_app_password(clean: str) -> str:
     return stripped
 
 
-class AppPasswordGuideDialog(QDialog):
-    """Readable step-by-step Google App Password guide adapted to Light & Dark modes."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle("How to get a Google App Password")
-        self.setMinimumWidth(540)
-        self.setModal(True)
-
-        theme = ThemeManager.get_theme()
-        self.setStyleSheet(
-            f"QDialog{{background: {theme['bg']}; color: {theme['text']};}}"
-        )
-
-        root = QVBoxLayout(self)
-        root.setContentsMargins(24, 22, 24, 22)
-        root.setSpacing(14)
-
-        # Header
-        hdr_row = QHBoxLayout()
-        hdr_row.setSpacing(10)
-        ico_lbl = QLabel(self)
-        ico_lbl.setPixmap(make_pixmap("lock", theme["accent"], 22))
-        ico_lbl.setStyleSheet("background: transparent; border: none;")
-        hdr_row.addWidget(ico_lbl)
-
-        title_col = QVBoxLayout()
-        title_col.setSpacing(2)
-        title_lbl = QLabel("How to Get a Google App Password", self)
-        title_lbl.setStyleSheet(
-            f"font-size: 17px; font-weight: 700; color: {theme['text']}; background: transparent;"
-        )
-        sub_lbl = QLabel("Required by Gmail for desktop apps instead of your regular password.", self)
-        sub_lbl.setStyleSheet(
-            f"font-size: 12.5px; color: {theme['text_dim']}; background: transparent;"
-        )
-        title_col.addWidget(title_lbl)
-        title_col.addWidget(sub_lbl)
-        hdr_row.addLayout(title_col, 1)
-        root.addLayout(hdr_row)
-
-        # Steps Card
-        steps_card = QFrame(self)
-        steps_card.setStyleSheet(
-            f"QFrame{{background: {theme['bg_card']}; border: 1px solid {theme['border']}; border-radius: 14px;}}"
-        )
-        s_lay = QVBoxLayout(steps_card)
-        s_lay.setContentsMargins(18, 16, 18, 16)
-        s_lay.setSpacing(12)
-
-        steps = [
-            ("1", "Turn on 2-Step Verification",
-             "Open Google Account Security and enable 2-Step Verification (App Passwords only appear once 2FA is active)."),
-            ("2", "Open Google App Passwords",
-             "Go to myaccount.google.com/apppasswords and sign in with the Gmail address you want to connect."),
-            ("3", "Create an App Name",
-             "Type \"JobMailer Studio\" as the app name and click Create."),
-            ("4", "Copy the 16-Character Code",
-             "Google generates a 16-letter code (for example: abcd efgh ijkl mnop). Copy the whole code."),
-            ("5", "Paste in JobMailer Settings",
-             "Paste it into the Google App Password box — spaces or hyphens are removed automatically."),
-        ]
-        for num, heading, desc in steps:
-            row = QHBoxLayout()
-            row.setSpacing(12)
-            badge = QLabel(num, steps_card)
-            badge.setFixedSize(24, 24)
-            badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            badge.setStyleSheet(
-                f"background: {theme['accent']}; color: {theme['btn_text']}; "
-                "border-radius: 12px; font-size: 12px; font-weight: 700; border: none;"
-            )
-            row.addWidget(badge, 0, Qt.AlignmentFlag.AlignTop)
-
-            txt_col = QVBoxLayout()
-            txt_col.setSpacing(2)
-            h_lbl = QLabel(heading, steps_card)
-            h_lbl.setStyleSheet(
-                f"font-size: 13.5px; font-weight: 700; color: {theme['text']}; background: transparent; border: none;"
-            )
-            d_lbl = QLabel(desc, steps_card)
-            d_lbl.setWordWrap(True)
-            d_lbl.setStyleSheet(
-                f"font-size: 12.5px; color: {theme['text_sub']}; background: transparent; border: none;"
-            )
-            txt_col.addWidget(h_lbl)
-            txt_col.addWidget(d_lbl)
-            row.addLayout(txt_col, 1)
-            s_lay.addLayout(row)
-
-        root.addWidget(steps_card)
-
-        # Important Note Banner
-        note = QFrame(self)
-        note.setStyleSheet(
-            f"QFrame{{background: {theme['status_warn_bg']}; border: 1px solid {theme['status_warn_bd']}; border-radius: 10px;}}"
-        )
-        n_lay = QHBoxLayout(note)
-        n_lay.setContentsMargins(14, 10, 14, 10)
-        n_lbl = QLabel(
-            "Important: Never enter your normal Gmail login password here — Gmail blocks standard passwords for SMTP/IMAP.",
-            note,
-        )
-        n_lbl.setWordWrap(True)
-        n_lbl.setStyleSheet(
-            f"color: {theme['status_warn_fg']}; font-size: 12.5px; font-weight: 600; background: transparent; border: none;"
-        )
-        n_lay.addWidget(n_lbl)
-        root.addWidget(note)
-
-        # Action Buttons
-        btn_row = QHBoxLayout()
-        btn_row.setSpacing(10)
-
-        sec_btn = QPushButton("  Open 2-Step Verification", self)
-        sec_btn.setIcon(make_icon("shield", theme["text"]))
-        sec_btn.setIconSize(QSize(14, 14))
-        sec_btn.setProperty("class", "btnSecondary")
-        sec_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        sec_btn.clicked.connect(
-            lambda: QDesktopServices.openUrl(QUrl("https://myaccount.google.com/security"))
-        )
-        btn_row.addWidget(sec_btn)
-
-        app_pw_btn = QPushButton("  Open Google App Passwords", self)
-        app_pw_btn.setIcon(make_icon("lock", theme["btn_text"]))
-        app_pw_btn.setIconSize(QSize(14, 14))
-        app_pw_btn.setProperty("class", "btnPrimary")
-        app_pw_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        app_pw_btn.clicked.connect(
-            lambda: QDesktopServices.openUrl(QUrl("https://myaccount.google.com/apppasswords"))
-        )
-        btn_row.addWidget(app_pw_btn)
-
-        btn_row.addStretch()
-
-        close_btn = QPushButton("Close", self)
-        close_btn.setProperty("class", "btnSecondary")
-        close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        close_btn.clicked.connect(self.accept)
-        btn_row.addWidget(close_btn)
-
-        root.addLayout(btn_row)
-
-
 class SettingsPage(QWidget):
     credentials_saved        = Signal(str, str, str)
     theme_changed            = Signal(str)
     check_updates_requested  = Signal()
     install_update_requested = Signal(dict)
-    refresh_devices_requested = Signal()
+    spam_scan_changed        = Signal(bool, str)       # enabled, folder_name
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._devices_list: list[dict] = []
         self._pending_manifest = None
         self._is_stacked = False
+        self._app_status = "Ready"
+        self._public_ip = ""
+        self._approx_location = ""
+        self._lookup_worker: PublicIpLookupWorker | None = None
+        self._dev_key_labels: list[QLabel] = []
+        self._dev_val_labels: list[QLabel] = []
 
         outer_lay = QVBoxLayout(self)
         outer_lay.setContentsMargins(0, 0, 0, 0)
@@ -2982,44 +3257,132 @@ class SettingsPage(QWidget):
         self.spin_cooldown.setValue(15)
         pf_lay.addWidget(self.spin_cooldown)
 
+        # Daily limit, delay range, and follow-up reminder settings
+        lim_grid = QGridLayout()
+        lim_grid.setSpacing(8)
+        lim_grid.addWidget(QLabel("Daily Send Limit", pref_card), 0, 0)
+        lim_grid.addWidget(QLabel("Min Delay (sec)", pref_card), 0, 1)
+        lim_grid.addWidget(QLabel("Max Delay (sec)", pref_card), 0, 2)
+        lim_grid.addWidget(QLabel("Reminder (days)", pref_card), 0, 3)
+
+        self.spin_daily_limit = QSpinBox(pref_card)
+        self.spin_daily_limit.setRange(1, 500)
+        self.spin_daily_limit.setValue(40)
+        self.spin_delay_min = QSpinBox(pref_card)
+        self.spin_delay_min.setRange(1, 120)
+        self.spin_delay_min.setValue(8)
+        self.spin_delay_max = QSpinBox(pref_card)
+        self.spin_delay_max.setRange(1, 300)
+        self.spin_delay_max.setValue(18)
+        self.spin_reminder_days = QSpinBox(pref_card)
+        self.spin_reminder_days.setRange(1, 60)
+        self.spin_reminder_days.setValue(5)
+        for sp in (self.spin_daily_limit, self.spin_delay_min, self.spin_delay_max, self.spin_reminder_days):
+            sp.setMinimumHeight(36)
+            sp.valueChanged.connect(self._save_sending_limits)
+        lim_grid.addWidget(self.spin_daily_limit, 1, 0)
+        lim_grid.addWidget(self.spin_delay_min, 1, 1)
+        lim_grid.addWidget(self.spin_delay_max, 1, 2)
+        lim_grid.addWidget(self.spin_reminder_days, 1, 3)
+        pf_lay.addLayout(lim_grid)
+
+        self.chk_ooo_pauses = QCheckBox("Pause follow-up reminders when OOO auto-reply received")
+        self.chk_ooo_pauses.setChecked(True)
+        self.chk_ooo_pauses.toggled.connect(self._save_sending_limits)
+        pf_lay.addWidget(self.chk_ooo_pauses)
+
+        lim_note = QLabel(
+            "You are responsible for complying with Gmail sending limits and anti-spam rules. "
+            "Conservative limits do not guarantee deliverability."
+        )
+        lim_note.setProperty("class", "dimText")
+        lim_note.setWordWrap(True)
+        pf_lay.addWidget(lim_note)
+
+        # Optional Spam / Junk Folder Scan (opt-in)
+        self.chk_scan_spam = QCheckBox("Also scan selected Spam/Junk folder for replies (opt-in)")
+        self.chk_scan_spam.setChecked(False)
+        self.chk_scan_spam.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.chk_scan_spam.toggled.connect(self._on_spam_scan_changed)
+        pf_lay.addWidget(self.chk_scan_spam)
+
+        self.combo_spam_folder = QComboBox()
+        self.combo_spam_folder.setMinimumHeight(36)
+        self.combo_spam_folder.addItem("[Gmail]/Spam", "[Gmail]/Spam")
+        self.combo_spam_folder.currentIndexChanged.connect(lambda: self._on_spam_scan_changed())
+        pf_lay.addWidget(self.combo_spam_folder)
+
         right_col.addWidget(pref_card)
 
-        # Connected Login Devices Card
+        # My Device Info Card (Strictly Local-Only)
         dev_card = QFrame()
         dev_card.setProperty("class", "card")
         dev_card.setMinimumWidth(0)
         d_lay = QVBoxLayout(dev_card)
         d_lay.setContentsMargins(22, 20, 22, 20)
-        d_lay.setSpacing(12)
+        d_lay.setSpacing(10)
 
         d_head = QHBoxLayout()
-        dt = QLabel("LOGIN DEVICES & ACCOUNT SECURITY")
+        dt = QLabel("MY DEVICE INFO")
         dt.setProperty("class", "sectionHeader")
         d_head.addWidget(dt)
+
+        self.dev_local_badge = StatusBadgeWidget("replied", "Local Only", dev_card)
+        d_head.addWidget(self.dev_local_badge)
         d_head.addStretch()
 
-        self.refresh_devices_btn = QPushButton("  Refresh Devices")
-        self.refresh_devices_btn.setIcon(make_icon("refresh", ThemeManager.get_theme()["text"]))
-        self.refresh_devices_btn.setIconSize(QSize(13, 13))
-        self.refresh_devices_btn.setProperty("class", "btnSecondary btnCompact")
-        self.refresh_devices_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.refresh_devices_btn.clicked.connect(self._on_refresh_devices_clicked)
-        d_head.addWidget(self.refresh_devices_btn)
+        self.refresh_device_info_btn = QPushButton("  Refresh")
+        self.refresh_device_info_btn.setIcon(make_icon("refresh", ThemeManager.get_theme()["text"]))
+        self.refresh_device_info_btn.setIconSize(QSize(13, 13))
+        self.refresh_device_info_btn.setProperty("class", "btnSecondary btnCompact")
+        self.refresh_device_info_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.refresh_device_info_btn.clicked.connect(self.refresh_device_info)
+        d_head.addWidget(self.refresh_device_info_btn)
         d_lay.addLayout(d_head)
 
-        self.devices_summary_lbl = QLabel("Sign in with your Gmail above to inspect active devices linked to your account.")
-        self.devices_summary_lbl.setProperty("class", "fieldLabel")
-        self.devices_summary_lbl.setWordWrap(True)
-        d_lay.addWidget(self.devices_summary_lbl)
+        self.dev_info_frame = QFrame(dev_card)
+        dev_grid = QGridLayout(self.dev_info_frame)
+        dev_grid.setContentsMargins(14, 12, 14, 12)
+        dev_grid.setHorizontalSpacing(18)
+        dev_grid.setVerticalSpacing(6)
 
-        self.devices_security_banner = QLabel("")
-        self.devices_security_banner.setWordWrap(True)
-        self.devices_security_banner.setVisible(False)
-        d_lay.addWidget(self.devices_security_banner)
+        dev_rows = [
+            ("Computer Name",        "dev_computer_val"),
+            ("Windows User",         "dev_user_val"),
+            ("Operating System",     "dev_os_val"),
+            ("Architecture",         "dev_arch_val"),
+            ("Local IP Address",     "dev_local_ip_val"),
+            ("Public IP Address",    "dev_public_ip_val"),
+            ("Approximate Location", "dev_location_val"),
+            ("JobMailer Version",    "dev_version_val"),
+            ("Current Date & Time",  "dev_time_val"),
+            ("Application Status",   "dev_status_val"),
+        ]
+        for r_idx, (label_txt, attr_name) in enumerate(dev_rows):
+            k_lbl = QLabel(label_txt, self.dev_info_frame)
+            v_lbl = QLabel("—", self.dev_info_frame)
+            v_lbl.setWordWrap(True)
+            v_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            setattr(self, attr_name, v_lbl)
+            self._dev_key_labels.append(k_lbl)
+            self._dev_val_labels.append(v_lbl)
+            dev_grid.addWidget(k_lbl, r_idx, 0, Qt.AlignmentFlag.AlignTop)
+            dev_grid.addWidget(v_lbl, r_idx, 1, Qt.AlignmentFlag.AlignTop)
+        dev_grid.setColumnStretch(1, 1)
+        d_lay.addWidget(self.dev_info_frame)
 
-        self.devices_container = QVBoxLayout()
-        self.devices_container.setSpacing(8)
-        d_lay.addLayout(self.devices_container)
+        self.chk_public_ip_lookup = QCheckBox("Look up Public IP & Approximate Location (optional external lookup)")
+        self.chk_public_ip_lookup.setChecked(False)
+        self.chk_public_ip_lookup.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.chk_public_ip_lookup.toggled.connect(self._on_public_ip_lookup_toggled)
+        d_lay.addWidget(self.chk_public_ip_lookup)
+
+        self.dev_lookup_status_lbl = QLabel(
+            "100% local only — no device data is uploaded, synced, or saved."
+        )
+        self.dev_lookup_status_lbl.setProperty("class", "dimText")
+        self.dev_lookup_status_lbl.setWordWrap(True)
+        d_lay.addWidget(self.dev_lookup_status_lbl)
 
         right_col.addWidget(dev_card, 1)
         self.top_cols.addLayout(right_col, 1)
@@ -3108,7 +3471,12 @@ class SettingsPage(QWidget):
         lay.addWidget(upd_card)
         lay.addStretch()
         self._apply_guide_box_style()
+        self.refresh_device_info()
         QTimer.singleShot(0, self._update_responsive_layout)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.refresh_device_info()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -3141,6 +3509,13 @@ class SettingsPage(QWidget):
         self.upd_info_frame.setStyleSheet(
             f"QFrame{{background: {theme['bg_subcard']}; border: 1px solid {theme['border']}; border-radius: 12px;}}"
         )
+        self.dev_info_frame.setStyleSheet(
+            f"QFrame{{background: {theme['bg_subcard']}; border: 1px solid {theme['border']}; border-radius: 12px;}}"
+        )
+        for lbl in self._dev_key_labels:
+            lbl.setStyleSheet(f"font-size: 12.5px; font-weight: 600; color: {theme['text_dim']}; background: transparent; border: none;")
+        for lbl in self._dev_val_labels:
+            lbl.setStyleSheet(f"font-size: 12.5px; font-weight: 600; color: {theme['text']}; background: transparent; border: none;")
         for lbl in self._upd_key_labels:
             lbl.setStyleSheet(f"font-size: 12.5px; font-weight: 600; color: {theme['text_dim']}; background: transparent; border: none;")
         for lbl in (self.upd_cur_ver, self.upd_latest_ver, self.upd_last_date, self.upd_status_val):
@@ -3162,106 +3537,79 @@ class SettingsPage(QWidget):
             self.pw_hint_lbl.setText(f"{len(clean)}/16 characters entered — a Google App Password must be 16 characters.")
             self.pw_hint_lbl.setStyleSheet(f"color: {theme['warning']}; font-size: 12px; font-weight: 600;")
 
-    def _on_refresh_devices_clicked(self):
-        self.devices_summary_lbl.setText("Checking active devices for your Gmail account…")
-        self.refresh_devices_requested.emit()
+    def set_app_status(self, status_text: str) -> None:
+        self._app_status = (status_text or "Ready").strip() or "Ready"
+        self.dev_status_val.setText(self._app_status)
 
-    def update_login_devices(self, devices: list[dict], email_addr: str = ""):
-        self._devices_list = list(devices or [])
-        theme = ThemeManager.get_theme()
+    def _populate_local_fields(self) -> None:
+        info = get_local_device_info(_APP_VERSION_FOR_DISPLAY, self._app_status)
+        self.dev_computer_val.setText(info["computer_name"])
+        self.dev_user_val.setText(info["windows_user"])
+        self.dev_os_val.setText(info["os_version"])
+        self.dev_arch_val.setText(info["architecture"])
+        self.dev_local_ip_val.setText(info["local_ip"])
+        self.dev_version_val.setText(info["app_version"])
+        self.dev_time_val.setText(info["current_time"])
+        self.dev_status_val.setText(info["app_status"])
 
-        while self.devices_container.count():
-            item = self.devices_container.takeAt(0)
-            if item and item.widget():
-                w = item.widget()
-                w.hide()
-                w.setParent(None)
-                w.deleteLater()
-
-        em = (email_addr or self.in_email.text()).strip()
-        if not em:
-            self.devices_summary_lbl.setText("No Gmail account configured yet. Save your Gmail address above to view connected devices.")
-            self.devices_security_banner.setVisible(False)
-            return
-
-        count = len(self._devices_list)
-        if count == 0:
-            self.devices_summary_lbl.setText(f"1 active device on {em} (This PC).")
-            self.devices_security_banner.setVisible(False)
-            return
-
-        noun = "device" if count == 1 else "devices"
-        self.devices_summary_lbl.setText(f"{count} active {noun} currently linked to {em}.")
-
-        if count > 1:
-            self.devices_security_banner.setText(
-                f"Security Notice: {count} devices are using {em}. If you do not recognize a device below, "
-                "revoke your Google App Password immediately in Google Account Security and save a new one."
-            )
-            self.devices_security_banner.setStyleSheet(
-                f"background: {theme['status_warn_bg']}; color: {theme['status_warn_fg']}; "
-                f"border: 1px solid {theme['status_warn_bd']}; border-radius: 8px; "
-                "padding: 10px 12px; font-size: 12.5px; font-weight: 600;"
-            )
-            self.devices_security_banner.setVisible(True)
+        if self.chk_public_ip_lookup.isChecked():
+            self.dev_public_ip_val.setText(self._public_ip or "Checking…")
+            self.dev_location_val.setText(self._approx_location or "Checking…")
         else:
-            self.devices_security_banner.setVisible(False)
+            self.dev_public_ip_val.setText("Disabled (local-only mode)")
+            self.dev_location_val.setText("Disabled")
 
-        for dev in self._devices_list:
-            row_card = QFrame()
-            row_card.setStyleSheet(
-                f"QFrame{{background: {theme['bg_subcard']}; border: 1px solid {theme['border']}; border-radius: 8px;}}"
+    def refresh_device_info(self) -> None:
+        self._populate_local_fields()
+        if self.chk_public_ip_lookup.isChecked():
+            self._start_public_ip_lookup()
+        else:
+            self.dev_lookup_status_lbl.setText(
+                "100% local only — no device data is uploaded, synced, or saved."
             )
-            r_lay = QHBoxLayout(row_card)
-            r_lay.setContentsMargins(14, 10, 14, 10)
-            r_lay.setSpacing(10)
 
-            ico = QLabel(row_card)
-            ico.setPixmap(make_pixmap("shield", theme["accent"] if dev.get("is_current") else theme["warning"], 16))
-            ico.setStyleSheet("border: none; background: transparent;")
-            r_lay.addWidget(ico)
-
-            info_col = QVBoxLayout()
-            info_col.setSpacing(2)
-            label_txt = dev.get("device_label") or dev.get("device_name") or "Unknown Device"
-            if dev.get("is_current"):
-                label_txt += "  (This PC)"
-            name_lbl = QLabel(label_txt, row_card)
-            name_lbl.setWordWrap(True)
-            name_lbl.setStyleSheet(f"border: none; background: transparent; font-size: 13px; font-weight: 600; color: {theme['text']};")
-            info_col.addWidget(name_lbl)
-
-            loc = (dev.get("location") or "").strip()
-            ip = (dev.get("ip") or "").strip()
-            loc_parts = []
-            if loc:
-                loc_parts.append(f"Location: {loc}")
-            if ip:
-                loc_parts.append(f"IP: {ip}")
-            if loc_parts:
-                loc_lbl = QLabel("  •  ".join(loc_parts), row_card)
-                loc_lbl.setWordWrap(True)
-                loc_lbl.setStyleSheet(f"border: none; background: transparent; font-size: 12px; color: {theme['text_sub']};")
-                info_col.addWidget(loc_lbl)
-
-            last_seen = dev.get("last_seen", "")
-            ver = dev.get("app_version", "")
-            meta = f"Version {ver}" if ver else ""
-            if last_seen:
-                meta = f"{meta}  •  Last active: {last_seen[:19].replace('T', ' ')} UTC" if meta else f"Last active: {last_seen[:19].replace('T', ' ')} UTC"
-            meta_lbl = QLabel(meta, row_card)
-            meta_lbl.setWordWrap(True)
-            meta_lbl.setStyleSheet(f"border: none; background: transparent; font-size: 11.5px; color: {theme['text_dim']};")
-            info_col.addWidget(meta_lbl)
-            r_lay.addLayout(info_col, 1)
-
-            badge = StatusBadgeWidget(
-                "replied" if dev.get("is_current") else "bounced",
-                "Current" if dev.get("is_current") else "Other PC",
-                row_card,
+    def _on_public_ip_lookup_toggled(self, checked: bool) -> None:
+        if not checked:
+            self._public_ip = ""
+            self._approx_location = ""
+            self._populate_local_fields()
+            self.dev_lookup_status_lbl.setText(
+                "Public IP lookup disabled. Only local PC info is shown."
             )
-            r_lay.addWidget(badge)
-            self.devices_container.addWidget(row_card)
+            return
+        self._start_public_ip_lookup()
+
+    def _start_public_ip_lookup(self) -> None:
+        if self._lookup_worker and self._lookup_worker.isRunning():
+            return
+        self.dev_public_ip_val.setText("Looking up…")
+        self.dev_location_val.setText("Looking up…")
+        self.dev_lookup_status_lbl.setText(
+            "Looking up public IP & approximate location… (read-only external check, never uploaded or saved)"
+        )
+        worker = PublicIpLookupWorker(self)
+        worker.lookup_finished.connect(self._on_public_ip_lookup_finished)
+        self._lookup_worker = worker
+        worker.start()
+
+    def _on_public_ip_lookup_finished(
+        self, ok: bool, public_ip: str, approx_location: str, message: str
+    ) -> None:
+        if not self.chk_public_ip_lookup.isChecked():
+            return
+        if ok:
+            self._public_ip = public_ip or "Unavailable"
+            self._approx_location = approx_location or "Unavailable"
+        else:
+            self._public_ip = "Unavailable (offline or unreachable)"
+            self._approx_location = "Unavailable"
+        self._populate_local_fields()
+        self.dev_lookup_status_lbl.setText(message)
+
+    def stop_workers(self) -> None:
+        if self._lookup_worker and self._lookup_worker.isRunning():
+            self._lookup_worker.request_stop()
+            self._lookup_worker.wait(1500)
 
     def set_connection_status(self, connected: bool, detail: str = ""):
         theme = ThemeManager.get_theme()
@@ -3314,6 +3662,10 @@ class SettingsPage(QWidget):
         ver = manifest.get("version", "?")
         notes = manifest.get("notes", "")
         self.update_status_lbl.setText(f"Version {ver} is available. {notes}".strip())
+        if is_signing_configured():
+            self.install_update_btn.setText("  Download && Install Update")
+        else:
+            self.install_update_btn.setText("  Open Official Releases Page")
         self.install_update_btn.setVisible(True)
 
     def on_update_checked(self, message: str):
@@ -3322,6 +3674,9 @@ class SettingsPage(QWidget):
 
     def _on_install_update_clicked(self):
         if not self._pending_manifest:
+            return
+        if not is_signing_configured():
+            self.install_update_requested.emit(self._pending_manifest)
             return
         self.install_update_btn.setEnabled(False)
         self.update_status_lbl.setText("Downloading update… 0%")
@@ -3349,13 +3704,14 @@ class SettingsPage(QWidget):
         self.open_google_pw_btn.setIcon(make_icon("lock", theme["text"]))
         self.save_btn.setIcon(make_icon("save", theme["btn_text"]))
         self.check_updates_btn.setIcon(make_icon("refresh", theme["text"]))
-        self.refresh_devices_btn.setIcon(make_icon("refresh", theme["text"]))
+        self.refresh_device_info_btn.setIcon(make_icon("refresh", theme["text"]))
+        self.dev_local_badge.set_kind("replied", "Local Only")
         self.install_update_btn.setIcon(make_icon("download", theme["btn_text"]))
         self._apply_guide_box_style()
         self._on_pw_text_changed(self.in_pw.text())
         color = theme.get(self._status_kind, theme["text_dim"])
         self.status_lbl.setStyleSheet(f"font-size: 13px; font-weight: 600; color: {color};")
-        self.update_login_devices(self._devices_list, self.in_email.text())
+        self._populate_local_fields()
 
     def _toggle_pw_visibility(self):
         if self.in_pw.echoMode() == QLineEdit.EchoMode.Password:
@@ -3372,26 +3728,53 @@ class SettingsPage(QWidget):
         mode = self.combo_theme_mode.currentData() or "light"
         return ThemeManager.normalize_theme_name(f"{fam}_{mode}")
 
+    def set_discovered_spam_folders(self, folders: list[str]) -> None:
+        current = self.combo_spam_folder.currentData() or cfg.get_config_value("SPAM_FOLDER_NAME", "", env_path=db.ENV_PATH)
+        self.combo_spam_folder.blockSignals(True)
+        self.combo_spam_folder.clear()
+        for f in folders:
+            self.combo_spam_folder.addItem(f, f)
+        if not folders:
+            self.combo_spam_folder.addItem("[Gmail]/Spam", "[Gmail]/Spam")
+        idx = self.combo_spam_folder.findData(current)
+        if idx != -1:
+            self.combo_spam_folder.setCurrentIndex(idx)
+        self.combo_spam_folder.blockSignals(False)
+
+    def _save_sending_limits(self, *_args):
+        d_min = self.spin_delay_min.value()
+        d_max = max(d_min, self.spin_delay_max.value())
+        if d_max != self.spin_delay_max.value():
+            self.spin_delay_max.blockSignals(True)
+            self.spin_delay_max.setValue(d_max)
+            self.spin_delay_max.blockSignals(False)
+        cfg.update_env_values({
+            "DAILY_SEND_LIMIT": str(self.spin_daily_limit.value()),
+            "SEND_DELAY_MIN_SEC": str(d_min),
+            "SEND_DELAY_MAX_SEC": str(d_max),
+            "FOLLOWUP_REMINDER_DAYS": str(self.spin_reminder_days.value()),
+            "OOO_PAUSES_REMINDER": "1" if self.chk_ooo_pauses.isChecked() else "0",
+        }, env_path=db.ENV_PATH)
+
+    def _on_spam_scan_changed(self, *_args):
+        enabled = self.chk_scan_spam.isChecked()
+        folder = self.combo_spam_folder.currentData() or ""
+        cfg.update_env_values({
+            "SCAN_SPAM_FOLDER": "1" if enabled else "0",
+            "SPAM_FOLDER_NAME": folder,
+        }, env_path=db.ENV_PATH)
+        self.spam_scan_changed.emit(enabled, folder)
+
     def _on_theme_selected(self):
         full_theme = self._selected_theme_key()
         self.theme_changed.emit(full_theme)
         self._save_theme_to_env(full_theme)
 
     def load_env(self):
-        env_file = db.ENV_PATH
-        if not env_file.is_file():
-            return
-
-        vals = {}
-        with open(env_file, "r", encoding="utf-8") as fh:
-            for line in fh:
-                line = line.strip()
-                if "=" in line and not line.startswith("#"):
-                    k, _, v = line.partition("=")
-                    vals[k.strip()] = v.strip().strip("'\"")
-
-        self.in_email.setText(vals.get("GMAIL_EMAIL", ""))
-        raw_pw = vals.get("GMAIL_APP_PASSWORD", "")
+        vals = cfg.parse_env_file(db.ENV_PATH)
+        em = vals.get("GMAIL_EMAIL", "")
+        self.in_email.setText(em)
+        raw_pw = cfg.load_app_password(em) or vals.get("GMAIL_APP_PASSWORD", "")
         self.in_pw.setText(format_app_password(raw_pw) if raw_pw else "")
         self.in_name.setText(vals.get("SENDER_NAME", ""))
 
@@ -3413,28 +3796,30 @@ class SettingsPage(QWidget):
             self.combo_theme_mode.setCurrentIndex(m_idx)
             self.combo_theme_mode.blockSignals(False)
 
+        scan_spam = vals.get("SCAN_SPAM_FOLDER", "0").strip().lower() in ("1", "true", "yes")
+        spam_folder = vals.get("SPAM_FOLDER_NAME", "").strip()
+        self.chk_scan_spam.blockSignals(True)
+        self.chk_scan_spam.setChecked(scan_spam)
+        self.chk_scan_spam.blockSignals(False)
+        if spam_folder:
+            self.set_discovered_spam_folders([spam_folder])
+
+        scfg = db.get_sending_limits_config()
+        for sp, key in (
+            (self.spin_daily_limit, "daily_limit"),
+            (self.spin_delay_min, "delay_min"),
+            (self.spin_delay_max, "delay_max"),
+            (self.spin_reminder_days, "reminder_days"),
+        ):
+            sp.blockSignals(True)
+            sp.setValue(int(scfg[key]))
+            sp.blockSignals(False)
+        self.chk_ooo_pauses.blockSignals(True)
+        self.chk_ooo_pauses.setChecked(bool(scfg["ooo_pauses_reminder"]))
+        self.chk_ooo_pauses.blockSignals(False)
+
     def _save_theme_to_env(self, mode: str):
-        env_file = db.ENV_PATH
-        lines = []
-        if env_file.is_file():
-            with open(env_file, "r", encoding="utf-8") as fh:
-                lines = fh.readlines()
-
-        found = False
-        new_lines = []
-        for line in lines:
-            if line.strip().startswith("APP_THEME="):
-                new_lines.append(f"APP_THEME={mode}\n")
-                found = True
-            else:
-                new_lines.append(line)
-        if not found:
-            if new_lines and not new_lines[-1].endswith("\n"):
-                new_lines[-1] += "\n"
-            new_lines.append(f"APP_THEME={mode}\n")
-
-        with open(env_file, "w", encoding="utf-8") as fh:
-            fh.writelines(new_lines)
+        cfg.update_env_values({"APP_THEME": mode}, env_path=db.ENV_PATH)
 
     def _save_credentials(self):
         em = self.in_email.text().strip()
@@ -3455,7 +3840,14 @@ class SettingsPage(QWidget):
             self.status_lbl.setStyleSheet(f"font-size: 13px; font-weight: 600; color: {theme['danger']};")
             return
 
-        # Format cleanly in the input field while storing the clean 16-char token
+        ok_kr, kr_msg = cfg.store_app_password(em, pw)
+        if not ok_kr:
+            self.status_lbl.setText(kr_msg)
+            self._status_kind = "danger"
+            self.status_lbl.setStyleSheet(f"font-size: 13px; font-weight: 600; color: {theme['danger']};")
+            return
+
+        # Format cleanly in the input field while keeping secrets out of .env
         self.in_pw.blockSignals(True)
         self.in_pw.setText(format_app_password(pw))
         self.in_pw.blockSignals(False)
@@ -3463,411 +3855,18 @@ class SettingsPage(QWidget):
 
         mode = self._selected_theme_key()
 
-        known_keys = {
+        cfg.update_env_values({
             "GMAIL_EMAIL": em,
-            "GMAIL_APP_PASSWORD": pw,
             "SENDER_NAME": nm,
             "DUPLICATE_COOLDOWN_DAYS": str(cd),
             "APP_THEME": mode,
-        }
-        existing = {}
-        if db.ENV_PATH.is_file():
-            with open(db.ENV_PATH, "r", encoding="utf-8") as fh:
-                for line in fh:
-                    line = line.strip()
-                    if "=" in line and not line.startswith("#"):
-                        k, _, v = line.partition("=")
-                        existing[k.strip()] = v.strip()
-        existing.update(known_keys)
+        }, env_path=db.ENV_PATH)
+        cfg.remove_env_key("GMAIL_APP_PASSWORD", env_path=db.ENV_PATH)
 
-        with open(db.ENV_PATH, "w", encoding="utf-8") as fh:
-            for k, v in existing.items():
-                fh.write(f"{k}={v}\n")
-
-        self.status_lbl.setText("Credentials saved & connecting…")
+        self.status_lbl.setText("Saved securely in Credential Manager & connecting…")
         self._status_kind = "accent"
         self.status_lbl.setStyleSheet(f"font-size: 13px; font-weight: 600; color: {theme['accent']};")
         self.credentials_saved.emit(em, pw, nm)
 
 
 # ─────────────────────────────────────────────────────────────
-# 9. USER GUIDE PAGE (VISUAL INTERACTIVE WALKTHROUGH)
-# ─────────────────────────────────────────────────────────────
-
-class UserGuidePage(QWidget):
-    """Visual, interactive A-to-Z product guide with quick-jump cards & live examples."""
-
-    navigate_requested = Signal(int)
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self._journey_icons: list[tuple[QLabel, str]] = []
-        self._step_circles: list[QLabel] = []
-        self._chips: list[QLabel] = []
-        self._subboxes: list[QFrame] = []
-        self._tip_icons: list[tuple[QLabel, str]] = []
-        self._demo_unread_badge: QLabel | None = None
-        self._demo_badges: list[StatusBadgeWidget] = []
-
-        outer_lay = QVBoxLayout(self)
-        outer_lay.setContentsMargins(0, 0, 0, 0)
-        outer_lay.setSpacing(0)
-
-        self.scroll_area = QScrollArea()
-        self.scroll_area.setWidgetResizable(True)
-        self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
-        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.scroll_area.setStyleSheet("QScrollArea{background: transparent; border: none;}")
-        outer_lay.addWidget(self.scroll_area)
-
-        content = QWidget()
-        self.scroll_area.setWidget(content)
-        lay = QVBoxLayout(content)
-        lay.setContentsMargins(28, 12, 28, 28)
-        lay.setSpacing(18)
-
-        # ── 1. 5-Step Visual Journey Strip ──
-        journey_grid = QGridLayout()
-        journey_grid.setSpacing(12)
-        journey_steps = [
-            ("01", "lock",      "Connect Gmail",  "Add Gmail + 16-char App Password",       5, "Open Settings"),
-            ("02", "id_card",   "Create Profile", "Set subject, body, footer & PDF",        2, "Open Profiles"),
-            ("03", "send",      "Send Safely",    "Queue HR contacts or CSV (1-to-1)",      1, "Open Mailer"),
-            ("04", "inbox",     "Live Chat",      "Instant replies, badges & follow-ups",   3, "Open Threads"),
-            ("05", "sheet",     "Track & Export", "Check reply rates & export .xlsx",       4, "Open Export"),
-        ]
-        for col, (num, ico_name, title, desc, nav_idx, btn_txt) in enumerate(journey_steps):
-            j_card = QFrame()
-            j_card.setProperty("class", "card")
-            jc_lay = QVBoxLayout(j_card)
-            jc_lay.setContentsMargins(14, 14, 14, 14)
-            jc_lay.setSpacing(8)
-
-            top_r = QHBoxLayout()
-            num_lbl = QLabel(num, j_card)
-            num_lbl.setFixedSize(26, 26)
-            num_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            self._step_circles.append(num_lbl)
-            top_r.addWidget(num_lbl)
-
-            ico_lbl = QLabel(j_card)
-            self._journey_icons.append((ico_lbl, ico_name))
-            top_r.addWidget(ico_lbl)
-            top_r.addStretch()
-            jc_lay.addLayout(top_r)
-
-            t_lbl = QLabel(title, j_card)
-            t_lbl.setStyleSheet("font-size: 14px; font-weight: 700;")
-            jc_lay.addWidget(t_lbl)
-
-            d_lbl = QLabel(desc, j_card)
-            d_lbl.setProperty("class", "dimText")
-            d_lbl.setWordWrap(True)
-            jc_lay.addWidget(d_lbl)
-            jc_lay.addStretch()
-
-            jump_btn = QPushButton(btn_txt, j_card)
-            jump_btn.setProperty("class", "btnSecondary btnCompact")
-            jump_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            jump_btn.clicked.connect(lambda _ch=False, i=nav_idx: self.navigate_requested.emit(i))
-            jc_lay.addWidget(jump_btn)
-            journey_grid.addWidget(j_card, 0, col)
-
-        lay.addLayout(journey_grid)
-
-        # ── 2. Two-Column Visual Setup Cards (Gmail + Job Profiles) ──
-        two_col = QHBoxLayout()
-        two_col.setSpacing(16)
-
-        # Left Card: Gmail + App Password
-        gmail_card = QFrame()
-        gmail_card.setProperty("class", "card")
-        gc_lay = QVBoxLayout(gmail_card)
-        gc_lay.setContentsMargins(20, 18, 20, 18)
-        gc_lay.setSpacing(12)
-
-        gc_head = QHBoxLayout()
-        gc_title = QLabel("STEP 1 · CONNECT GMAIL & APP PASSWORD")
-        gc_title.setProperty("class", "sectionHeader")
-        gc_head.addWidget(gc_title)
-        gc_head.addStretch()
-        gc_btn = QPushButton("Go to Settings")
-        gc_btn.setProperty("class", "btnSecondary btnCompact")
-        gc_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        gc_btn.clicked.connect(lambda: self.navigate_requested.emit(5))
-        gc_head.addWidget(gc_btn)
-        gc_lay.addLayout(gc_head)
-
-        gmail_steps = [
-            ("1", "Turn on 2-Step Verification", "Open myaccount.google.com/security and enable 2-Step Verification."),
-            ("2", "Create a 16-char App Password", "Go to myaccount.google.com/apppasswords, name it 'JobMailer Studio', and copy the code."),
-            ("3", "Paste in any format", "Supports spaced, dashed, or unspaced codes — JobMailer normalizes them automatically."),
-            ("4", "Check Login Devices", "Verify your PC name, city, and IP in Settings to confirm only your device is signed in."),
-        ]
-        for s_num, s_head, s_desc in gmail_steps:
-            gc_lay.addLayout(self._make_step_row(s_num, s_head, s_desc, gmail_card))
-
-        fmt_row = QHBoxLayout()
-        fmt_row.setSpacing(8)
-        for sample in ("xxxx xxxx xxxx xxxx", "xxxxxxxxxxxxxxxx", "xxxx-xxxx-xxxx-xxxx"):
-            chip = QLabel(sample, gmail_card)
-            self._chips.append(chip)
-            fmt_row.addWidget(chip)
-        fmt_row.addStretch()
-        gc_lay.addLayout(fmt_row)
-        gc_lay.addStretch()
-        two_col.addWidget(gmail_card, 1)
-
-        # Right Card: Job Profiles & Templates
-        prof_card = QFrame()
-        prof_card.setProperty("class", "card")
-        pc_lay = QVBoxLayout(prof_card)
-        pc_lay.setContentsMargins(20, 18, 20, 18)
-        pc_lay.setSpacing(12)
-
-        pc_head = QHBoxLayout()
-        pc_title = QLabel("STEP 2 · BUILD JOB PROFILES & RESUMES")
-        pc_title.setProperty("class", "sectionHeader")
-        pc_head.addWidget(pc_title)
-        pc_head.addStretch()
-        pc_btn = QPushButton("Go to Profiles")
-        pc_btn.setProperty("class", "btnSecondary btnCompact")
-        pc_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        pc_btn.clicked.connect(lambda: self.navigate_requested.emit(2))
-        pc_head.addWidget(pc_btn)
-        pc_lay.addLayout(pc_head)
-
-        prof_steps = [
-            ("1", "Create a Role Template", "Click 'New Profile' and name your target role (e.g. Python Developer)."),
-            ("2", "Use Dynamic Tags", "Insert {hr_name} and {company} in Subject & Body — empty HR names default to 'Hiring Manager'."),
-            ("3", "Add Footer & PDF Resume", "Set your signature once and attach a PDF resume (saved safely in resumes/)."),
-            ("4", "Auto-Reset After Create", "Saving a new profile clears the form automatically so you can add the next role fast."),
-        ]
-        for s_num, s_head, s_desc in prof_steps:
-            pc_lay.addLayout(self._make_step_row(s_num, s_head, s_desc, prof_card))
-
-        tag_row = QHBoxLayout()
-        tag_row.setSpacing(8)
-        for tag in ("{hr_name}", "{company}", "PDF Attachment", "Auto Signature"):
-            chip = QLabel(tag, prof_card)
-            self._chips.append(chip)
-            tag_row.addWidget(chip)
-        tag_row.addStretch()
-        pc_lay.addLayout(tag_row)
-        pc_lay.addStretch()
-        two_col.addWidget(prof_card, 1)
-
-        lay.addLayout(two_col)
-
-        # ── 3. Visual CSV & Personalization Preview Card ──
-        csv_card = QFrame()
-        csv_card.setProperty("class", "card")
-        cv_lay = QVBoxLayout(csv_card)
-        cv_lay.setContentsMargins(20, 18, 20, 18)
-        cv_lay.setSpacing(12)
-
-        cv_head = QHBoxLayout()
-        cv_title = QLabel("STEP 3 · BULK MAILER CSV FORMAT & LIVE PREVIEW")
-        cv_title.setProperty("class", "sectionHeader")
-        cv_head.addWidget(cv_title)
-        cv_head.addStretch()
-        cv_btn = QPushButton("Go to Bulk Mailer")
-        cv_btn.setProperty("class", "btnSecondary btnCompact")
-        cv_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        cv_btn.clicked.connect(lambda: self.navigate_requested.emit(1))
-        cv_head.addWidget(cv_btn)
-        cv_lay.addLayout(cv_head)
-
-        preview_split = QHBoxLayout()
-        preview_split.setSpacing(14)
-
-        # Sample CSV Box
-        csv_box = QFrame(csv_card)
-        self._subboxes.append(csv_box)
-        cb_lay = QVBoxLayout(csv_box)
-        cb_lay.setContentsMargins(14, 12, 14, 12)
-        cb_lay.setSpacing(6)
-        cb_lbl = QLabel("Example CSV Columns", csv_box)
-        cb_lbl.setProperty("class", "fieldLabel")
-        cb_lay.addWidget(cb_lbl)
-        cb_code = QLabel(
-            "email, hr_name, company\n"
-            "alice@acme.com, Alice, Acme Corp\n"
-            "hr@nova.io, , Nova Labs",
-            csv_box,
-        )
-        cb_code.setStyleSheet("font-family: 'Consolas', 'Courier New', monospace; font-size: 12.5px;")
-        cb_code.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        cb_lay.addWidget(cb_code)
-        preview_split.addWidget(csv_box, 1)
-
-        # Rendered Output Box
-        out_box = QFrame(csv_card)
-        self._subboxes.append(out_box)
-        ob_lay = QVBoxLayout(out_box)
-        ob_lay.setContentsMargins(14, 12, 14, 12)
-        ob_lay.setSpacing(6)
-        ob_lbl = QLabel("What HR Receives (1-to-1 Personalized, 3-5s Delay)", out_box)
-        ob_lbl.setProperty("class", "fieldLabel")
-        ob_lay.addWidget(ob_lbl)
-        ob_code = QLabel(
-            "To: alice@acme.com\n"
-            "Subject: Application for Python Dev at Acme Corp\n"
-            "Hi Alice, ... [Your Footer + PDF Resume]",
-            out_box,
-        )
-        ob_code.setStyleSheet("font-family: 'Consolas', 'Courier New', monospace; font-size: 12.5px;")
-        ob_code.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        ob_lay.addWidget(ob_code)
-        preview_split.addWidget(out_box, 1)
-
-        cv_lay.addLayout(preview_split)
-        lay.addWidget(csv_card)
-
-        # ── 4. Real-Time Chat, Unread Badges & Status Legend Card ──
-        live_card = QFrame()
-        live_card.setProperty("class", "card")
-        lv_lay = QVBoxLayout(live_card)
-        lv_lay.setContentsMargins(20, 18, 20, 18)
-        lv_lay.setSpacing(12)
-
-        lv_head = QHBoxLayout()
-        lv_title = QLabel("STEP 4 & 5 · LIVE SYNC, UNREAD BADGES & STATUS LEGEND")
-        lv_title.setProperty("class", "sectionHeader")
-        lv_head.addWidget(lv_title)
-        lv_head.addStretch()
-        lv_btn = QPushButton("Go to Mail Threads")
-        lv_btn.setProperty("class", "btnSecondary btnCompact")
-        lv_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        lv_btn.clicked.connect(lambda: self.navigate_requested.emit(3))
-        lv_head.addWidget(lv_btn)
-        lv_lay.addLayout(lv_head)
-
-        legend_grid = QGridLayout()
-        legend_grid.setSpacing(12)
-
-        legend_items = [
-            ("sent",         "Sent",         "Initial application sent, awaiting HR reply"),
-            ("replied",      "HR Replied",   "HR responded — waiting for your reply"),
-            ("followup",     "You Replied",  "You replied back — awaiting HR's next response"),
-            ("replied_back", "Replied Back", "HR answered again after your follow-up"),
-            ("bounced",      "Bounced",      "Delivery failed (excluded from reply rate)"),
-        ]
-        for idx, (kind, text, desc) in enumerate(legend_items):
-            item_box = QFrame(live_card)
-            self._subboxes.append(item_box)
-            ib_lay = QHBoxLayout(item_box)
-            ib_lay.setContentsMargins(12, 10, 12, 10)
-            ib_lay.setSpacing(10)
-            badge = StatusBadgeWidget(kind, text, item_box)
-            self._demo_badges.append(badge)
-            ib_lay.addWidget(badge)
-            dl = QLabel(desc, item_box)
-            dl.setProperty("class", "subheading")
-            dl.setWordWrap(True)
-            ib_lay.addWidget(dl, 1)
-            legend_grid.addWidget(item_box, idx // 3, idx % 3)
-
-        # Unread Counter Visual Example
-        un_box = QFrame(live_card)
-        self._subboxes.append(un_box)
-        ub_lay = QHBoxLayout(un_box)
-        ub_lay.setContentsMargins(12, 10, 12, 10)
-        ub_lay.setSpacing(10)
-        self._demo_unread_badge = QLabel("2", un_box)
-        self._demo_unread_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._demo_unread_badge.setFixedSize(22, 22)
-        ub_lay.addWidget(self._demo_unread_badge)
-        ul = QLabel("Unread replies badge — click top notification or thread to open", un_box)
-        ul.setProperty("class", "subheading")
-        ul.setWordWrap(True)
-        ub_lay.addWidget(ul, 1)
-        legend_grid.addWidget(un_box, 1, 2)
-
-        lv_lay.addLayout(legend_grid)
-        lay.addWidget(live_card)
-
-        # ── 5. Quick Tips Footer Row ──
-        tips_row = QHBoxLayout()
-        tips_row.setSpacing(14)
-        for ico_name, tip_title, tip_body in (
-            ("shield", "Account Security", "Check Settings -> Login Devices anytime to see every PC name, city, and IP linked to your Gmail."),
-            ("gear",   "Two Dual-Mode Themes", "Switch between Lavender Dusk and Ocean Breeze (Light & Dark modes) in Settings."),
-            ("check_circle", "Safe Daily Volume", "Keep Gmail outreach around 20-50 targeted applications/day with Duplicate Guard enabled."),
-        ):
-            t_card = QFrame()
-            t_card.setProperty("class", "card")
-            tc_lay = QHBoxLayout(t_card)
-            tc_lay.setContentsMargins(16, 14, 16, 14)
-            tc_lay.setSpacing(12)
-
-            ti = QLabel(t_card)
-            self._tip_icons.append((ti, ico_name))
-            tc_lay.addWidget(ti, 0, Qt.AlignmentFlag.AlignTop)
-
-            t_col = QVBoxLayout()
-            t_col.setSpacing(3)
-            tt = QLabel(tip_title, t_card)
-            tt.setStyleSheet("font-size: 13.5px; font-weight: 700;")
-            tb = QLabel(tip_body, t_card)
-            tb.setProperty("class", "dimText")
-            tb.setWordWrap(True)
-            t_col.addWidget(tt)
-            t_col.addWidget(tb)
-            tc_lay.addLayout(t_col, 1)
-            tips_row.addWidget(t_card, 1)
-
-        lay.addLayout(tips_row)
-        lay.addStretch()
-        self.refresh_theme()
-
-    def _make_step_row(self, num: str, title: str, desc: str, parent: QWidget) -> QHBoxLayout:
-        row = QHBoxLayout()
-        row.setSpacing(10)
-
-        circle = QLabel(num, parent)
-        circle.setFixedSize(22, 22)
-        circle.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._step_circles.append(circle)
-        row.addWidget(circle, 0, Qt.AlignmentFlag.AlignTop)
-
-        col = QVBoxLayout()
-        col.setSpacing(1)
-        t = QLabel(title, parent)
-        t.setStyleSheet("font-size: 13px; font-weight: 700;")
-        d = QLabel(desc, parent)
-        d.setProperty("class", "dimText")
-        d.setWordWrap(True)
-        col.addWidget(t)
-        col.addWidget(d)
-        row.addLayout(col, 1)
-        return row
-
-    def refresh_theme(self):
-        theme = ThemeManager.get_theme()
-        for ico_lbl, ico_name in self._journey_icons:
-            ico_lbl.setPixmap(make_pixmap(ico_name, theme["accent"], 20))
-        for ico_lbl, ico_name in self._tip_icons:
-            ico_lbl.setPixmap(make_pixmap(ico_name, theme["accent"], 20))
-        for circle in self._step_circles:
-            circle.setStyleSheet(
-                f"background: {theme['accent']}; color: {theme['btn_text']}; "
-                "border-radius: 11px; font-size: 11px; font-weight: 700;"
-            )
-        for chip in self._chips:
-            chip.setStyleSheet(
-                f"background: {theme['chip_bg']}; color: {theme['chip_fg']}; "
-                f"border: 1px solid {theme['chip_bd']}; border-radius: 7px; "
-                "padding: 3px 9px; font-family: 'Consolas', 'Courier New', monospace; font-size: 11.5px; font-weight: 600;"
-            )
-        for box in self._subboxes:
-            box.setStyleSheet(
-                f"QFrame{{background: {theme['bg_subcard']}; border: 1px solid {theme['border']}; border-radius: 8px;}}"
-            )
-        if self._demo_unread_badge is not None:
-            self._demo_unread_badge.setStyleSheet(
-                "background: #DC3B46; color: #FFFFFF; border: none; "
-                "border-radius: 11px; font-size: 11px; font-weight: 700;"
-            )
-        for b in self._demo_badges:
-            b.set_kind(b._kind, b.lbl.text())

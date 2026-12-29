@@ -16,7 +16,7 @@
 
 <p>
   <a href="https://github.com/varu-mihir/jobmailer-studio/releases/latest/download/JobMailerStudio.exe">
-    <img src="https://img.shields.io/badge/Download_Latest_.EXE-v2.1.0_Windows-115E59?style=for-the-badge&logo=windows&logoColor=white" alt="Download Latest .exe" />
+    <img src="https://img.shields.io/badge/Download_Latest_.EXE-v2.1.01_Windows-115E59?style=for-the-badge&logo=windows&logoColor=white" alt="Download Latest .exe" />
   </a>
   &nbsp;
   <a href="https://github.com/varu-mihir/jobmailer-studio/releases">
@@ -69,14 +69,14 @@ You **do not** need to install Python, Git, or clone this repository to use JobM
 | Option | Best For | Direct Link |
 | :--- | :--- | :--- |
 | **Latest Release `.exe`** | Everyone (always gets the newest version) | [**Download JobMailerStudio.exe**](https://github.com/varu-mihir/jobmailer-studio/releases/latest/download/JobMailerStudio.exe) |
-| **v2.1.0 Release `.exe`** | Specific pinned version (`v2.1.0`) | [**Download v2.1.0 .exe**](https://github.com/varu-mihir/jobmailer-studio/releases/download/v2.1.0/JobMailerStudio.exe) |
+| **v2.1.01 Release `.exe`** | Specific pinned version (`v2.1.01`) | [**Download v2.1.01 .exe**](https://github.com/varu-mihir/jobmailer-studio/releases/download/v2.1.01/JobMailerStudio.exe) |
 | **Release History** | Viewing release notes & older builds | [**Open GitHub Releases**](https://github.com/varu-mihir/jobmailer-studio/releases) |
 
 ### 3-Step Installation
 
 1. **Download** [`JobMailerStudio.exe`](https://github.com/varu-mihir/jobmailer-studio/releases/latest/download/JobMailerStudio.exe).
 2. **Place it in its own folder** (for example, `Documents\JobMailerStudio\JobMailerStudio.exe`).
-   - The app automatically creates and keeps your local database (`jobmailer.db`), Gmail settings (`.env`), and attached PDF resumes (`resumes\`) right inside that same folder.
+   - User application data (`jobmailer.db`, `.env`, `resumes\`, and pre-migration backups) is stored safely in `%APPDATA%\JobMailerStudio\`, while your Gmail App Password is protected in **Windows Credential Manager**.
 3. **Double-click `JobMailerStudio.exe`** to launch.
 
 > [!NOTE]
@@ -103,12 +103,12 @@ flowchart LR
 
 | Module | What It Does |
 | :--- | :--- |
-| **Dashboard** | Displays total sent, delivered, bounced, reply rate, unread replies, waiting threads, an action reminder banner, and per-profile reply performance. |
-| **Bulk Mailer** | Sends **individual 1-to-1 emails** (never CC/BCC blasts) with a 3–5 second random anti-spam delay and an automatic **Duplicate Guard** (default 15-day cooldown). |
-| **Job Profiles** | Save reusable role templates with `{hr_name}` and `{company}` placeholders, an auto-appended email signature, and an attached PDF resume. |
-| **Mail Threads** | Chat-style inbox synced live with Gmail (~1.5s IMAP pulse). Automatically detects replies and delivery bounces, supports pinning, handled status, unread badges, and in-thread follow-ups. |
-| **Excel Preview & Export** | Live filterable ledger (by Status, Profile, Read state, or Search). Double-click any row to open its thread, or export a styled `.xlsx` report (`Applications Ledger`) with frozen headers and status badges. |
-| **Settings & Security** | Guided Google App Password setup, **Lavender Dusk** and **Ocean Breeze** themes (Light & Dark modes), configurable cooldown window (1–90 days), active Login Devices viewer, and in-app updater. |
+| **Dashboard** | Displays total sent, delivered, bounced, genuine human reply rate (excluding bounces & OOO auto-replies), follow-up reminders, and profile/resume/time-trend analytics. |
+| **Bulk Mailer** | Sends **individual 1-to-1 emails** with `{hr_name}`, `{company}`, and `{role}` previews, daily send limits, configurable delays, pause/resume, scheduled batches, CSV header mapping preview, and Duplicate Guard. |
+| **Job Profiles** | Save reusable role templates with `{hr_name}`, `{company}`, and `{role}` placeholders, an auto-appended email signature, and an attached PDF resume. |
+| **Mail Threads** | Chat-style inbox synced incrementally via Gmail IMAP (`UIDVALIDITY` aware). Distinguishes genuine HR replies, Out-of-Office auto-replies, temporary 4xx delays, and permanent 5xx DSN bounces, plus 7-stage application pipeline & notes. |
+| **Excel Preview & Export** | Live filterable ledger (by Status, Stage, Profile, Read state, or Search). Double-click any row to open its thread, or export a formula-injection-safe `.xlsx` report (`Applications Ledger`). |
+| **Settings & Security** | Guided Google App Password setup, **Lavender Dusk** and **Ocean Breeze** themes (Light & Dark modes), configurable cooldown window (1–90 days), local-only **My Device Info**, and in-app updater. |
 | **User Guide** | Built-in interactive walkthrough inside the app with quick navigation buttons to every workspace. |
 
 ---
@@ -151,8 +151,8 @@ flowchart LR
       <img src="ui_images/06_excel_preview_export.png" alt="Excel Preview and Export" />
     </td>
     <td width="50%" align="center">
-      <strong>Settings, Login Devices &amp; Updates</strong><br />
-      <sub>App Password setup, active device security &amp; updater</sub><br /><br />
+      <strong>Settings, My Device Info &amp; Updates</strong><br />
+      <sub>App Password setup, local device details &amp; updater</sub><br /><br />
       <img src="ui_images/07_settings_and_security.png" alt="Settings and Account Security" />
     </td>
   </tr>
@@ -311,9 +311,9 @@ Customize the workspace anytime in **Settings &rarr; Appearance Theme & Mode**:
 
 ## Privacy & Local-First Storage
 
-- **Your data stays on your PC:** Application history (`jobmailer.db`), resumes (`resumes\`), and Gmail credentials (`.env`) are stored locally in the app folder.
+- **Your data stays on your PC:** Application history (`jobmailer.db`), resumes (`resumes\`), and configuration (`.env`) are stored locally in your per-user `%APPDATA%\JobMailerStudio\` folder (with safe migration from older portable folders). Gmail App Passwords are stored in **Windows Credential Manager** (`keyring`), never plaintext in `.env`.
 - **No external mail server:** JobMailer Studio connects directly from your PC to Gmail (`smtp.gmail.com:465` and `imap.gmail.com`).
-- **Login Devices security check:** In **Settings &rarr; Login Devices & Account Security**, the app uses a one-way SHA-256 hash of your email address (never your plain email or password) so you can see which PCs are active on the same Gmail account.
+- **No external mail or tracking server:** JobMailer Studio connects directly from your PC to Gmail (`smtp.gmail.com:465` and `imap.gmail.com`). Device information in **Settings -> My Device Info** stays strictly local (with optional read-only public IP lookup that never uploads or saves device data). See [SECURITY.md](SECURITY.md).
 
 ---
 
@@ -368,33 +368,41 @@ Double-click **`build_exe.bat`** (or run `build_exe.bat` in a terminal). The bui
 <summary>Dependencies &amp; Repository Structure</summary>
 
 **Dependencies (`requirements.txt`):**
-- `PySide6>=6.6` — Native Qt desktop interface and SVG icon rendering
-- `imapclient>=3.0` — Live Gmail IMAP sync and bounce detection
-- `openpyxl>=3.1` — Styled `.xlsx` Excel ledger export
-- `python-dotenv>=1.0` — Local `.env` settings persistence
-- `requests>=2.31` — In-app update manifest and device check
+- `PySide6==6.12.1` — Native Qt desktop interface and SVG icon rendering
+- `IMAPClient==5.0.0` — Live Gmail IMAP sync and DSN bounce detection
+- `openpyxl==3.1.5` — Styled `.xlsx` Excel ledger export with formula-injection protection
+- `python-dotenv==1.2.5` — Local `.env` settings persistence
+- `requests==2.34.2` — Update manifest and optional read-only public IP lookup client
+- `keyring==25.7.0` — Windows Credential Manager storage for Gmail App Passwords
+- `cryptography==51.0.1` — Ed25519 signature verification for release updates
 
 **Repository Files:**
 
 ```text
 jobmailer-studio/
-├── main.py             # App entry point, navigation, tray, shortcuts, theme wiring
-├── ui_windows.py       # All 7 application views (Dashboard, Mailer, Profiles, Threads, Excel, Settings, Guide)
-├── database.py         # SQLite schema, duplicate guard, thread matching, reply parser
+├── main.py             # App entry point, navigation, tray, and scheduled batches
+├── ui_windows.py       # Main workspace pages (Dashboard, Bulk Mailer, Profiles, Threads, Excel, Settings)
+├── ui_dialogs.py       # Reusable widgets, Previews, Schedule & CSV dialogs, User Guide
+├── paths.py            # Per-user AppData paths and safe legacy data migration
+├── config.py           # Centralized .env settings and Windows Credential Manager keyring
+├── database.py         # Versioned SQLite schema, migrations, duplicate guard, pipeline, analytics
 ├── mailer.py           # Gmail SMTP SSL sender with Message-ID & In-Reply-To threading
-├── live_sync.py        # Fast IMAP pulse (~1.5s) and automatic bounce detection
-├── excel_manager.py    # Filtered query engine and styled OpenPyXL .xlsx exporter
+├── live_sync.py        # Incremental IMAP sync (UIDVALIDITY), DSN bounce & OOO detection
+├── excel_manager.py    # Safe .xlsx exporter and normalized CSV header mapper
 ├── styles.py           # Lavender Dusk & Ocean Breeze themes (Light & Dark)
 ├── icons.py            # Custom vector SVG icon engine
-├── updater.py          # Manifest-based in-app update checker and downloader
-├── device_stats.py     # Privacy-first install ping & login device security check
+├── updater.py          # SHA-256 + Ed25519 verified updater (opens Releases page until signed)
+├── device_info.py      # Strictly local PC details & optional non-persisted Public IP lookup
+├── tests/              # Isolated pytest & Qt offscreen test suite
+├── .github/workflows/  # CI & Windows PyInstaller build workflow
 ├── build_exe.bat       # One-click standalone Windows .exe builder
 ├── manifest.json       # Release metadata read by the in-app updater
 ├── version_info.txt    # Windows executable metadata embedded into JobMailerStudio.exe
 ├── app_icon.ico        # Application window, taskbar, and .exe icon
-├── requirements.txt    # Python package requirements
-├── assets/             # App icon PNG and M_v brand logos/badges for documentation
-└── ui_images/          # Showcase screenshots used in README documentation
+├── requirements.txt    # Pinned production dependencies
+├── requirements-dev.txt# Pinned test/lint dependencies
+├── SECURITY.md         # Security architecture & threat model
+└── CHANGELOG.md        # Release changelog
 ```
 
 </details>
@@ -434,11 +442,12 @@ jobmailer-studio/
 <details>
 <summary><strong>3. Where are my emails, database, and resumes saved?</strong></summary>
 
-- Everything is stored in the same folder where `JobMailerStudio.exe` (or `main.py`) lives:
-  - `jobmailer.db` — Sent emails, threads, and profiles
-  - `.env` — Gmail credentials, theme, and cooldown preference
+- Everything is stored under `%APPDATA%\JobMailerStudio\` (with your Gmail App Password stored in Windows Credential Manager):
+  - `jobmailer.db` — Sent emails, threads, pipeline stages, schedules, and profiles
+  - `.env` — Preferences, theme, cooldown, daily limits, and opt-in settings
   - `resumes\` — Attached PDF resumes
-- **Backup tip:** Copy that folder (or back up `jobmailer.db`, `.env`, and `resumes\`) before moving to a new PC.
+  - `backups\` — Automatic pre-migration database and config backups
+- **Backup tip:** Copy `%APPDATA%\JobMailerStudio\` before moving to a new PC.
 
 </details>
 
@@ -467,7 +476,7 @@ jobmailer-studio/
 </a>
 
 <p>
-  <sub><em>Built late at night, shipped with coffee.</em> &middot; JobMailer Studio v2.1.0</sub>
+  <sub><em>Built late at night, shipped with coffee.</em> &middot; JobMailer Studio v2.1.01</sub>
 </p>
 
 </div>

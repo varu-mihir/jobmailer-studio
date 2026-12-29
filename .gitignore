@@ -11,10 +11,13 @@ venv/
 build_venv/
 env/
 
-# Build & distribution artifacts
+# Build, test & lint artifacts
 build/
 dist/
 *.spec
+.pytest_cache/
+.ruff_cache/
+.coverage
 
 # Secrets, local database, and personal files
 .env

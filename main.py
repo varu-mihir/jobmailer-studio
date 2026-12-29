@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -32,13 +33,15 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+import config as cfg
 import database as db
-from styles import apply_theme, get_theme, ThemeManager
+import paths
+from styles import apply_theme, ThemeManager
 from mailer import SmtpMailer
 from live_sync import ImapIdleWorker
 from icons import icon as make_icon, pixmap as make_pixmap
 from updater import UpdateChecker
-from device_stats import DeviceStats
+from ui_dialogs import UserGuidePage
 from ui_windows import (
     DashboardPage,
     BulkMailerPage,
@@ -46,11 +49,9 @@ from ui_windows import (
     MailHistoryPage,
     ExcelManagerPage,
     SettingsPage,
-    UserGuidePage,
-    StatusBadgeWidget,
 )
 
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.1.01"
 
 NAV_ITEMS = [
     ("dashboard", "Dashboard",              0),
@@ -325,6 +326,7 @@ class MainWindow(QMainWindow):
         self.history_page.thread_updated.connect(self._on_thread_data_changed)
         self.settings_page.credentials_saved.connect(self._on_credentials_saved)
         self.settings_page.theme_changed.connect(self._on_theme_changed)
+        self.settings_page.spam_scan_changed.connect(self._on_spam_scan_changed)
         self.guide_page.navigate_requested.connect(self._navigate)
         self.bulk_page.send_complete.connect(self._refresh_all)
         self.profiles_page.refresh()
@@ -349,17 +351,10 @@ class MainWindow(QMainWindow):
         self._updater.download_done.connect(self._on_update_downloaded)
         self._updater.download_failed.connect(self.settings_page.on_download_failed)
 
-        self._device_stats = DeviceStats(APP_VERSION, opt_in=True, parent=self)
-        self._device_stats.devices_loaded.connect(
-            lambda devs: self.settings_page.update_login_devices(devs, self._device_stats.email_addr)
-        )
-        self.settings_page.refresh_devices_requested.connect(self._device_stats.ping_async)
-
         # ── Initial State ──
         self._navigate(0)
         self._load_credentials()
         QTimer.singleShot(300, self._startup)
-        QTimer.singleShot(2000, self._device_stats.ping_async)
         QTimer.singleShot(2500, self._updater.check_async)
 
     # ─────────── Navigation ───────────
@@ -453,19 +448,12 @@ class MainWindow(QMainWindow):
         return self._mailer
 
     def _load_credentials(self):
+        cfg.migrate_legacy_env_password(env_path=db.ENV_PATH, backups_dir=paths.get_backups_dir(db.BASE_DIR))
         self.settings_page.load_env()
-        env_path = db.ENV_PATH
-        vals = {}
-        if env_path.is_file():
-            with open(env_path, "r", encoding="utf-8") as fh:
-                for line in fh:
-                    line = line.strip()
-                    if "=" in line and not line.startswith("#"):
-                        key, _, val = line.partition("=")
-                        vals[key.strip()] = val.strip().strip("'\"")
+        vals = cfg.parse_env_file(db.ENV_PATH)
 
         email_val = vals.get("GMAIL_EMAIL", "")
-        pw_val = vals.get("GMAIL_APP_PASSWORD", "")
+        pw_val = cfg.load_app_password(email_val) or vals.get("GMAIL_APP_PASSWORD", "")
         name_val = vals.get("SENDER_NAME", "")
         self._sender_name = name_val
         if email_val and pw_val:
@@ -485,12 +473,6 @@ class MainWindow(QMainWindow):
 
         collapsed_pref = vals.get("SIDEBAR_COLLAPSED", "0").strip().lower() in ("1", "true", "yes")
         self._apply_sidebar_state(collapsed_pref, persist=False)
-
-        self._device_stats.telemetry_url = (
-            vals.get("TELEMETRY_URL", "").strip().rstrip("/") or self._device_stats.telemetry_url
-        )
-        self._device_stats.set_account(email_val)
-        self.settings_page.update_login_devices([], email_val)
 
     def _toggle_sidebar(self):
         self._apply_sidebar_state(not self._sidebar_collapsed, persist=True)
@@ -580,25 +562,7 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _save_env_key(key: str, value: str):
-        env_file = db.ENV_PATH
-        lines = []
-        if env_file.is_file():
-            with open(env_file, "r", encoding="utf-8") as fh:
-                lines = fh.readlines()
-        found = False
-        new_lines = []
-        for line in lines:
-            if line.strip().startswith(f"{key}="):
-                new_lines.append(f"{key}={value}\n")
-                found = True
-            else:
-                new_lines.append(line)
-        if not found:
-            if new_lines and not new_lines[-1].endswith("\n"):
-                new_lines[-1] += "\n"
-            new_lines.append(f"{key}={value}\n")
-        with open(env_file, "w", encoding="utf-8") as fh:
-            fh.writelines(new_lines)
+        cfg.update_env_values({key: value}, env_path=db.ENV_PATH)
 
     @Slot(str)
     def _on_theme_changed(self, theme_name: str):
@@ -646,8 +610,6 @@ class MainWindow(QMainWindow):
         self._mailer = SmtpMailer(email_val, pw_val, name_val)
         self.profiles_page.set_sender_name(name_val)
         self._update_header_texts()
-        self._device_stats.set_account(email_val)
-        self._device_stats.ping_async()
         self._start_imap(email_val, pw_val)
 
     # ─────────── IMAP Live Sync & Bounce Lifecycle ───────────
@@ -656,16 +618,91 @@ class MainWindow(QMainWindow):
         if self._mailer:
             self._start_imap(self._mailer.email, self._mailer.app_password)
         self._refresh_all()
+        self._check_scheduled_batches(startup_check=True)
+        self._schedule_timer = QTimer(self)
+        self._schedule_timer.timeout.connect(lambda: self._check_scheduled_batches(startup_check=False))
+        self._schedule_timer.start(30000)
+
+    def _check_scheduled_batches(self, startup_check: bool = False):
+        if self.bulk_page.is_sending():
+            return
+        now_s = datetime.now().strftime(db.TS_FORMAT)
+        for batch in db.list_scheduled_batches("pending"):
+            sched_at = batch.get("scheduled_at", "")
+            if not sched_at or sched_at > now_s:
+                continue
+            prof = db.get_profile(batch["profile_id"]) if batch.get("profile_id") else None
+            recs = batch.get("recipients") or []
+            if not prof or not recs or not self._mailer:
+                db.update_scheduled_batch_status(batch["id"], "missed")
+                continue
+
+            if startup_check:
+                db.update_scheduled_batch_status(batch["id"], "missed")
+                ans = QMessageBox.question(
+                    self,
+                    "Missed Scheduled Send",
+                    f"A scheduled batch for {sched_at} ({len(recs)} contacts) passed while the app was closed.\n\n"
+                    "Do you want to review and send it now?",
+                )
+                if ans != QMessageBox.StandardButton.Yes:
+                    self.bulk_page._refresh_daily_and_schedule_ui()
+                    continue
+                db.update_scheduled_batch_status(batch["id"], "completed")
+                self.bulk_page._start_sending(
+                    skip_preview=False,
+                    profile_override=prof,
+                    recipients_override=recs,
+                    allow_override_flag=bool(batch.get("allow_override", 0)),
+                )
+                return
+
+            db.update_scheduled_batch_status(batch["id"], "completed")
+            self.bulk_page._start_sending(
+                skip_preview=True,
+                profile_override=prof,
+                recipients_override=recs,
+                allow_override_flag=bool(batch.get("allow_override", 0)),
+            )
+            return
 
     def _start_imap(self, email_val, pw_val):
         self._stop_imap()
-        self._imap_worker = ImapIdleWorker(email_val, pw_val, self)
+        scan_spam = cfg.get_config_value("SCAN_SPAM_FOLDER", "0", env_path=db.ENV_PATH).strip().lower() in ("1", "true", "yes")
+        spam_folder = cfg.get_config_value("SPAM_FOLDER_NAME", "", env_path=db.ENV_PATH).strip()
+        self._imap_worker = ImapIdleWorker(
+            email_val, pw_val, scan_spam=scan_spam, spam_folder=spam_folder, parent=self
+        )
         self._imap_worker.status_changed.connect(self._on_imap_status)
+        self._imap_worker.sync_state_changed.connect(self._on_imap_sync_state)
+        self._imap_worker.folders_discovered.connect(self.settings_page.set_discovered_spam_folders)
         self._imap_worker.reply_found.connect(self._on_reply_found)
+        self._imap_worker.auto_reply_found.connect(self._on_auto_reply_found)
         self._imap_worker.bounce_found.connect(self._on_bounce_found)
+        self._imap_worker.delay_found.connect(self._on_delay_found)
+        self._imap_worker.review_found.connect(self._on_review_found)
         self._imap_worker.sync_done.connect(self._on_sync_done)
         self._imap_worker.error.connect(self._on_imap_error)
         self._imap_worker.start()
+
+    @Slot(bool, str)
+    def _on_spam_scan_changed(self, enabled: bool, folder: str):
+        if self._imap_worker:
+            self._imap_worker.set_spam_config(enabled, folder)
+            if enabled:
+                self._imap_worker.trigger_sync()
+
+    @Slot(str, str)
+    def _on_imap_sync_state(self, state: str, detail: str):
+        if state == "live":
+            self._set_status_state("ok", "Live Sync Active")
+        elif state == "paused":
+            self._set_status_state("warn", "Sync Paused")
+        elif state == "auth_error":
+            self._set_status_state("err", "Auth Failed")
+            self.settings_page.set_connection_status(False, "Authentication failed. Check Gmail & 16-char App Password.")
+        else:
+            self._set_status_state("warn", "Offline — Reconnecting")
 
     def _stop_imap(self):
         if self._imap_worker:
@@ -687,6 +724,7 @@ class MainWindow(QMainWindow):
         self.status_dot.setProperty("statusState", state)
         self.status_dot.style().unpolish(self.status_dot)
         self.status_dot.style().polish(self.status_dot)
+        self.settings_page.set_app_status(text)
 
     def _set_toast_banner(self, text: str, state: str = "ok", clear_ms: int = 6000, mail_id: int | None = None):
         self._toast_seq += 1
@@ -791,6 +829,42 @@ class MainWindow(QMainWindow):
         self.excel_page.refresh()
         self.refresh_pinned()
         self._refresh_unread_badges()
+
+    @Slot(dict)
+    def _on_auto_reply_found(self, mail_row: dict):
+        recipient = mail_row.get("hr_name") or mail_row.get("recipient", "Someone")
+        mail_id = mail_row.get("id")
+        self._set_toast_banner(
+            f"Auto-Reply / OOO from {recipient} (excluded from reply rate)",
+            state="ok",
+            clear_ms=7000,
+            mail_id=mail_id,
+        )
+        self.history_page.on_live_thread_update(mail_row, is_viewing_page=(self.stack.currentIndex() == 3))
+        self.dashboard_page.refresh()
+        self.excel_page.refresh()
+
+    @Slot(dict)
+    def _on_delay_found(self, mail_row: dict):
+        recipient = mail_row.get("recipient", "Unknown")
+        mail_id = mail_row.get("id")
+        self._set_toast_banner(
+            f"Temporary delivery delay for {recipient} (4xx)",
+            state="ok",
+            clear_ms=7000,
+            mail_id=mail_id,
+        )
+        self.history_page.on_live_thread_update(mail_row, is_viewing_page=(self.stack.currentIndex() == 3))
+
+    @Slot(dict)
+    def _on_review_found(self, item: dict):
+        sender = item.get("sender", "Someone")
+        self._set_toast_banner(
+            f"Ambiguous email from {sender} queued for Needs Review in Mail Threads",
+            state="ok",
+            clear_ms=7000,
+        )
+        self.history_page._load_feed_list()
 
     @Slot(dict)
     def _on_bounce_found(self, mail_row: dict):
@@ -1076,23 +1150,46 @@ class MainWindow(QMainWindow):
         self.activateWindow()
         self.raise_()
 
-    def _quit(self):
+    def _confirm_close_during_send(self) -> bool:
+        if self.bulk_page.is_sending() or self.history_page.is_sending():
+            ans = QMessageBox.question(
+                self,
+                "Email Send In Progress",
+                "Emails are currently being sent. Cancel any remaining unsent emails and exit safely?",
+            )
+            if ans != QMessageBox.StandardButton.Yes:
+                return False
+            self.bulk_page.stop_and_wait()
+            self.history_page.stop_and_wait()
+        return True
+
+    def _stop_background_workers(self):
+        self.bulk_page.stop_and_wait()
+        self.history_page.stop_and_wait()
         self._stop_imap()
-        self._device_stats.stop()
+        self.settings_page.stop_workers()
         self._updater.stop()
+
+    def _quit(self):
+        if not self._confirm_close_during_send():
+            return
+        self._stop_background_workers()
         QApplication.quit()
 
     def closeEvent(self, event):
-        self._stop_imap()
-        self._device_stats.stop()
-        self._updater.stop()
+        if not self._confirm_close_during_send():
+            event.ignore()
+            return
+        self._stop_background_workers()
         event.accept()
 
     # ─────────── Updates & About ───────────
 
     def _on_update_downloaded(self, path: str):
-        self.settings_page.on_download_done(path)
-        self._updater.launch_installer(path)
+        if self._updater.launch_installer(path):
+            self.settings_page.on_download_done(path)
+        else:
+            self.settings_page.on_download_failed("Update signature could not be verified; installer blocked.")
 
     def _show_about_easter_egg(self):
         from PySide6.QtCore import QEasingCurve, QPropertyAnimation
@@ -1148,6 +1245,8 @@ class MainWindow(QMainWindow):
 
 
 def main():
+    migration_report = paths.migrate_legacy_data()
+    db.refresh_paths()
     db.init_db()
 
     if sys.platform.startswith("win"):

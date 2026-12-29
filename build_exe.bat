@@ -76,6 +76,8 @@ pyinstaller --onefile --noconsole --noupx --clean --noconfirm ^
     --add-data "manifest.json;." ^
     --version-file "version_info.txt" ^
     --hidden-import "requests" ^
+    --hidden-import "keyring.backends.Windows" ^
+    --hidden-import "cryptography" ^
     --exclude-module "tkinter" ^
     --exclude-module "matplotlib" ^
     --exclude-module "numpy" ^
