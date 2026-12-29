@@ -45,7 +45,8 @@ jobs:
       - name: Run Python test suite (offscreen Qt + isolated temp dirs)
         env:
           QT_QPA_PLATFORM: offscreen
-        run: pytest -v
+          PYTHONPATH: .
+        run: python -m pytest -v
 
       - name: Build Windows EXE (without bundling secrets or user data)
         run: |
