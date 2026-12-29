@@ -321,7 +321,9 @@ class MainWindow(QMainWindow):
         theme_name = ThemeManager.normalize_theme_name(vals.get("APP_THEME", "medium"))
         self._apply_and_refresh_theme(theme_name)
 
-        self._device_stats.telemetry_url = vals.get("TELEMETRY_URL", "").strip().rstrip("/")
+        self._device_stats.telemetry_url = (
+            vals.get("TELEMETRY_URL", "").strip().rstrip("/") or self._device_stats.telemetry_url
+        )
         self._device_stats.set_account(email_val)
         self.settings_page.update_login_devices([], email_val)
 

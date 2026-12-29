@@ -32,6 +32,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QThread, Signal
 
 _CACHE_FILE = Path.home() / ".jobmailer_studio" / "device_id.json"
+DEFAULT_TELEMETRY_URL = "https://jobmailer-5e6ee-default-rtdb.asia-southeast1.firebasedatabase.app"
 
 
 def _get_or_create_device_id() -> str:
@@ -156,7 +157,9 @@ class DeviceStats(QObject):
     def __init__(self, app_version: str, telemetry_url: str = "", opt_in: bool = True, parent=None):
         super().__init__(parent)
         self.app_version = app_version
-        self.telemetry_url = (telemetry_url or os.environ.get("TELEMETRY_URL", "")).strip().rstrip("/")
+        self.telemetry_url = (
+            telemetry_url or os.environ.get("TELEMETRY_URL", "") or DEFAULT_TELEMETRY_URL
+        ).strip().rstrip("/")
         self.opt_in = opt_in
         self.email_addr = ""
         self.device_id = _get_or_create_device_id()
