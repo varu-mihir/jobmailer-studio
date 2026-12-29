@@ -9,12 +9,14 @@ Features:
 """
 
 import sys
+from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QSize, Slot, QTimer
-from PySide6.QtGui import QFont, QIcon, QPixmap, QColor, QAction, QPainter
+from PySide6.QtCore import Qt, QSize, Slot, QTimer, QEvent
+from PySide6.QtGui import QFont, QIcon, QPixmap, QColor, QAction, QPainter, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
+    QBoxLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -62,20 +64,27 @@ NAV_ITEMS = [
 
 
 class MainWindow(QMainWindow):
+    SIDEBAR_EXPANDED_W = 256
+    SIDEBAR_COLLAPSED_W = 72
+
     def __init__(self):
         super().__init__()
         self.setWindowTitle("JobMailer Studio")
-        self.resize(1260, 800)
-        self.setMinimumSize(1000, 650)
+        self.resize(1280, 820)
+        self.setMinimumSize(860, 620)
         self.setWindowIcon(self._brand_icon())
 
         self._mailer = None
         self._imap_worker = None
+        self._sender_name = ""
         self._nav_buttons: list[QPushButton] = []
+        self._nav_labels: list[str] = []
         self._current_theme = "ocean_light"
+        self._sidebar_collapsed = False
         self._toast_mail_id: int | None = None
         self._toast_seq: int = 0
         self.unread_nav_badge: QLabel | None = None
+        self.unread_logo_badge: QLabel | None = None
 
         # ── Central Root Layout ──
         central = QWidget()
@@ -85,64 +94,106 @@ class MainWindow(QMainWindow):
         main_h.setContentsMargins(0, 0, 0, 0)
         main_h.setSpacing(0)
 
-        # ── Pane 1: Navigation & Pinned Sidebar (Fixed ~250px) ──
-        sidebar = QWidget()
-        sidebar.setObjectName("sidebar")
-        sidebar.setFixedWidth(250)
-        sb_lay = QVBoxLayout(sidebar)
+        # ── Pane 1: Navigation & Pinned Sidebar (Collapsible) ──
+        self.sidebar = QWidget()
+        self.sidebar.setObjectName("sidebar")
+        self.sidebar.setFixedWidth(self.SIDEBAR_EXPANDED_W)
+        sb_lay = QVBoxLayout(self.sidebar)
         sb_lay.setContentsMargins(0, 0, 0, 0)
         sb_lay.setSpacing(0)
 
-        # App Brand Header
-        logo_w = QWidget()
-        logo_w.setObjectName("sidebarLogo")
-        logo_lay = QVBoxLayout(logo_w)
-        logo_lay.setContentsMargins(20, 20, 20, 10)
-        logo_lay.setSpacing(3)
+        # App Brand Header (Logo + Title + 3-line Hamburger Toggle)
+        self.logo_w = QWidget()
+        self.logo_w.setObjectName("sidebarLogo")
+        self.logo_lay = QBoxLayout(QBoxLayout.Direction.LeftToRight, self.logo_w)
+        self.logo_lay.setContentsMargins(16, 16, 12, 12)
+        self.logo_lay.setSpacing(10)
 
-        title = QLabel("JobMailer Studio")
+        self.sidebar_logo_icon = QLabel(self.logo_w)
+        self.sidebar_logo_icon.setFixedSize(28, 28)
+        self.sidebar_logo_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.sidebar_logo_icon.setPixmap(self._brand_pixmap(28))
+        self.sidebar_logo_icon.setStyleSheet("background: transparent; border: none;")
+        self.sidebar_logo_icon.installEventFilter(self)
+        self.logo_lay.addWidget(self.sidebar_logo_icon, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self.unread_logo_badge = QLabel("", self.logo_w)
+        self.unread_logo_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.unread_logo_badge.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.unread_logo_badge.setFixedHeight(16)
+        self.unread_logo_badge.setMinimumWidth(16)
+        self.unread_logo_badge.setVisible(False)
+        self.unread_logo_badge.setStyleSheet(
+            "background: #DC3B46; color: #FFFFFF; border: 1.5px solid #FFFFFF; "
+            "border-radius: 8px; padding: 0 4px; font-size: 9px; font-weight: 700;"
+        )
+
+        self.logo_text_w = QWidget(self.logo_w)
+        self.logo_text_w.setStyleSheet("background: transparent;")
+        lt_lay = QVBoxLayout(self.logo_text_w)
+        lt_lay.setContentsMargins(0, 0, 0, 0)
+        lt_lay.setSpacing(1)
+
+        title = QLabel("JobMailer Studio", self.logo_text_w)
         title.setObjectName("sidebarTitle")
-        logo_lay.addWidget(title)
+        lt_lay.addWidget(title)
 
-        sub = QLabel("DESKTOP CLIENT")
+        sub = QLabel("DESKTOP CLIENT", self.logo_text_w)
         sub.setObjectName("sidebarSub")
-        logo_lay.addWidget(sub)
-        sb_lay.addWidget(logo_w)
+        lt_lay.addWidget(sub)
+        self.logo_lay.addWidget(self.logo_text_w, 1, Qt.AlignmentFlag.AlignVCenter)
 
-        sb_lay.addSpacing(6)
+        self.sidebar_toggle_btn = QPushButton(self.logo_w)
+        self.sidebar_toggle_btn.setObjectName("sidebarToggleBtn")
+        self.sidebar_toggle_btn.setIcon(make_icon("menu", ThemeManager.get_theme()["text_sub"], 18))
+        self.sidebar_toggle_btn.setIconSize(QSize(18, 18))
+        self.sidebar_toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.sidebar_toggle_btn.setToolTip("Collapse sidebar")
+        self.sidebar_toggle_btn.clicked.connect(self._toggle_sidebar)
+        self.logo_lay.addWidget(self.sidebar_toggle_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        sb_lay.addWidget(self.logo_w)
+
+        self.sidebar_divider = QFrame(self.sidebar)
+        self.sidebar_divider.setObjectName("sidebarDivider")
+        self.sidebar_divider.setVisible(False)
+        sb_lay.addWidget(self.sidebar_divider)
+
+        sb_lay.addSpacing(2)
 
         # Navigation Buttons
         self._nav_icon_names = []
         for icon_name, text, idx in NAV_ITEMS:
+            clean_label = text.replace("&&", "&")
             btn = QPushButton(f"  {text}")
             btn.setProperty("class", "navBtn")
-            btn.setIconSize(QSize(17, 17))
+            btn.setProperty("collapsed", "false")
+            btn.setIconSize(QSize(18, 18))
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.clicked.connect(lambda checked, i=idx: self._navigate(i))
             if idx == 3:
-                btn_lay = QHBoxLayout(btn)
-                btn_lay.setContentsMargins(0, 0, 12, 0)
-                btn_lay.addStretch()
+                btn.installEventFilter(self)
                 self.unread_nav_badge = QLabel("", btn)
                 self.unread_nav_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-                self.unread_nav_badge.setFixedHeight(20)
-                self.unread_nav_badge.setMinimumWidth(20)
+                self.unread_nav_badge.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+                self.unread_nav_badge.setFixedHeight(18)
+                self.unread_nav_badge.setMinimumWidth(18)
                 self.unread_nav_badge.setVisible(False)
                 self.unread_nav_badge.setStyleSheet(
                     "background: #DC3B46; color: #FFFFFF; border: none; "
-                    "border-radius: 10px; padding: 0 6px; font-size: 11px; font-weight: 700;"
+                    "border-radius: 9px; padding: 0 5px; font-size: 10.5px; font-weight: 700;"
                 )
-                btn_lay.addWidget(self.unread_nav_badge)
             sb_lay.addWidget(btn)
             self._nav_buttons.append(btn)
+            self._nav_labels.append(clean_label)
             self._nav_icon_names.append(icon_name)
 
-        sb_lay.addSpacing(14)
+        sb_lay.addSpacing(12)
 
         # Pinned Important Section Label
-        pin_label = QLabel("PINNED IMPORTANT")
-        pin_label.setObjectName("sectionLabel")
-        sb_lay.addWidget(pin_label)
+        self.pin_label = QLabel("PINNED IMPORTANT")
+        self.pin_label.setObjectName("sectionLabel")
+        sb_lay.addWidget(self.pin_label)
 
         # Dedicated Pinned Frame Container (Updates cleanly with theme)
         self.pinned_frame = QFrame()
@@ -166,6 +217,17 @@ class MainWindow(QMainWindow):
 
         sb_lay.addWidget(self.pinned_frame, 1)
 
+        self.sidebar_bottom_spacer = QSpacerItem(0, 0, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding)
+
+        self.sidebar_pin_btn = QPushButton("", self.sidebar)
+        self.sidebar_pin_btn.setObjectName("sidebarPinBtn")
+        self.sidebar_pin_btn.setIcon(make_icon("star", ThemeManager.get_theme()["accent"], 16))
+        self.sidebar_pin_btn.setIconSize(QSize(16, 16))
+        self.sidebar_pin_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.sidebar_pin_btn.setVisible(False)
+        self.sidebar_pin_btn.clicked.connect(lambda: self._apply_sidebar_state(False, persist=True))
+        sb_lay.addWidget(self.sidebar_pin_btn)
+
         # Footer signature (click for build/version info)
         self.footer_lbl = QLabel("Created by M_v")
         self.footer_lbl.setObjectName("sidebarFooter")
@@ -175,23 +237,31 @@ class MainWindow(QMainWindow):
         self.footer_lbl.mousePressEvent = lambda ev: self._show_about_easter_egg()
         sb_lay.addWidget(self.footer_lbl)
 
-        main_h.addWidget(sidebar)
+        self._sb_lay = sb_lay
+        main_h.addWidget(self.sidebar)
 
         # ── Main Content Area (Top Bar + Stacked Pages) ──
         right = QVBoxLayout()
         right.setContentsMargins(0, 0, 0, 0)
         right.setSpacing(0)
 
-        # Top Bar
+        # Unified Top Header Bar (Matches reference single-row header)
         top_bar = QWidget()
         top_bar.setObjectName("topBar")
         tb_lay = QHBoxLayout(top_bar)
-        tb_lay.setContentsMargins(28, 0, 28, 0)
+        tb_lay.setContentsMargins(28, 14, 28, 8)
         tb_lay.setSpacing(14)
 
+        title_col = QVBoxLayout()
+        title_col.setContentsMargins(0, 0, 0, 0)
+        title_col.setSpacing(2)
         self.page_title = QLabel("Dashboard")
         self.page_title.setObjectName("topBarTitle")
-        tb_lay.addWidget(self.page_title)
+        self.page_subtitle = QLabel("")
+        self.page_subtitle.setObjectName("topBarSub")
+        title_col.addWidget(self.page_title)
+        title_col.addWidget(self.page_subtitle)
+        tb_lay.addLayout(title_col)
         tb_lay.addStretch()
 
         self.toast_banner = QPushButton("")
@@ -219,7 +289,7 @@ class MainWindow(QMainWindow):
 
         self.refresh_btn = QPushButton("  Refresh Now")
         self.refresh_btn.setObjectName("refreshBtn")
-        self.refresh_btn.setIcon(make_icon("refresh", ThemeManager.get_theme()["btn_text"]))
+        self.refresh_btn.setIcon(make_icon("refresh", ThemeManager.get_theme()["nav_active_fg"]))
         self.refresh_btn.setIconSize(QSize(15, 15))
         self.refresh_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.refresh_btn.clicked.connect(self._on_manual_refresh)
@@ -250,6 +320,7 @@ class MainWindow(QMainWindow):
 
         # ── Page Cross-Navigation Signals ──
         self.dashboard_page.open_thread_requested.connect(self._open_thread_in_workspace)
+        self.dashboard_page.open_threads_filter_requested.connect(self._open_threads_with_filter)
         self.excel_page.open_thread_requested.connect(self._open_thread_in_workspace)
         self.history_page.thread_updated.connect(self._on_thread_data_changed)
         self.settings_page.credentials_saved.connect(self._on_credentials_saved)
@@ -258,6 +329,12 @@ class MainWindow(QMainWindow):
         self.bulk_page.send_complete.connect(self._refresh_all)
         self.profiles_page.refresh()
 
+        # ── Zoom Shortcuts (Ctrl + / Ctrl - / Ctrl 0) ──
+        QShortcut(QKeySequence("Ctrl++"), self).activated.connect(lambda: self._adjust_zoom(0.06))
+        QShortcut(QKeySequence("Ctrl+="), self).activated.connect(lambda: self._adjust_zoom(0.06))
+        QShortcut(QKeySequence("Ctrl+-"), self).activated.connect(lambda: self._adjust_zoom(-0.06))
+        QShortcut(QKeySequence("Ctrl+0"), self).activated.connect(lambda: self._set_zoom(0.94))
+
         # ── System Tray ──
         self._setup_tray()
 
@@ -265,6 +342,7 @@ class MainWindow(QMainWindow):
         self._updater = UpdateChecker(self)
         self._updater.update_available.connect(self.settings_page.on_update_available)
         self._updater.up_to_date.connect(self.settings_page.on_update_checked)
+        self._updater.manifest_checked.connect(self.settings_page.on_manifest_checked)
         self.settings_page.check_updates_requested.connect(self._updater.check_async)
         self.settings_page.install_update_requested.connect(self._updater.download_async)
         self._updater.download_progress.connect(self.settings_page.on_download_progress)
@@ -286,6 +364,41 @@ class MainWindow(QMainWindow):
 
     # ─────────── Navigation ───────────
 
+    def _header_texts(self, idx: int) -> tuple[str, str]:
+        if idx == 0:
+            hr = datetime.now().hour
+            greet = "Good morning" if 5 <= hr < 12 else ("Good afternoon" if 12 <= hr < 17 else "Good evening")
+            clean_name = (self._sender_name or "").strip()
+            if clean_name:
+                first_name = clean_name.split()[0]
+                title = f"{greet}, {first_name}"
+            else:
+                title = greet
+            s = db.stats()
+            waiting = max(0, s["valid_sent"] - s["replies"])
+            sub = f"{s['replies']} repl{'y' if s['replies'] == 1 else 'ies'} received ({s['unread']} unread). {waiting} application{'s' if waiting != 1 else ''} waiting."
+            return title, sub
+        if idx == 1:
+            return "Bulk mailer", "Pick a profile, add people, send"
+        if idx == 2:
+            return "Job profiles", "Templates and resumes for each role"
+        if idx == 3:
+            return "Mail threads", "Your conversations in one place"
+        if idx == 4:
+            total = db.stats()["total"]
+            return "Excel export", f"{total} application{'s' if total != 1 else ''}"
+        if idx == 5:
+            return "Settings", "Account, safety and appearance"
+        if idx == 6:
+            return "User guide", "Step-by-step workflow to send and track applications"
+        return NAV_ITEMS[idx][1].replace("&&", "&"), ""
+
+    def _update_header_texts(self):
+        idx = self.stack.currentIndex()
+        title, sub = self._header_texts(idx)
+        self.page_title.setText(title)
+        self.page_subtitle.setText(sub)
+
     def _navigate(self, idx: int):
         self.stack.setCurrentIndex(idx)
         theme = ThemeManager.get_theme()
@@ -294,12 +407,12 @@ class MainWindow(QMainWindow):
             btn.setProperty("active", "true" if is_active else "false")
             btn.setIcon(make_icon(
                 self._nav_icon_names[i],
-                theme["nav_active_fg"] if is_active else theme["text_sub"],
+                theme["nav_active_fg"] if is_active else theme["text_dim"],
             ))
             btn.style().unpolish(btn)
             btn.style().polish(btn)
 
-        self.page_title.setText(NAV_ITEMS[idx][1].replace("&&", "&"))
+        self._update_header_texts()
 
         if idx == 0:
             self.dashboard_page.refresh()
@@ -315,6 +428,24 @@ class MainWindow(QMainWindow):
     def _open_thread_in_workspace(self, mail_id: int):
         self._navigate(3)  # Switch to Mail Threads tab
         self.history_page.load_thread(mail_id)
+
+    def _open_threads_with_filter(self, filter_key: str):
+        self._navigate(3)
+        self.history_page._set_status_filter(filter_key)
+
+    def _adjust_zoom(self, delta: float):
+        self._set_zoom(ThemeManager.get_zoom() + delta)
+
+    def _set_zoom(self, scale: float, persist: bool = True, notify: bool = True):
+        clamped = max(0.75, min(1.35, round(float(scale), 2)))
+        ThemeManager.set_zoom(QApplication.instance(), clamped)
+        self._apply_and_refresh_theme(self._current_theme)
+        self._position_unread_badges()
+        if persist:
+            self._save_env_key("UI_ZOOM", f"{clamped:.2f}")
+        if notify:
+            pct = round((clamped / 0.94) * 100)
+            self._set_toast_banner(f"UI Zoom: {pct}% (Ctrl+0 to reset)", state="ok", clear_ms=2500)
 
     # ─────────── Credentials & SmtpMailer ───────────
 
@@ -336,17 +467,138 @@ class MainWindow(QMainWindow):
         email_val = vals.get("GMAIL_EMAIL", "")
         pw_val = vals.get("GMAIL_APP_PASSWORD", "")
         name_val = vals.get("SENDER_NAME", "")
+        self._sender_name = name_val
         if email_val and pw_val:
             self._mailer = SmtpMailer(email_val, pw_val, name_val)
 
+        self.profiles_page.set_sender_name(name_val)
+        self._update_header_texts()
+
+        try:
+            zoom_pref = float(vals.get("UI_ZOOM", "0.94"))
+        except ValueError:
+            zoom_pref = 0.94
+        ThemeManager.set_zoom(QApplication.instance(), zoom_pref)
+
         theme_name = ThemeManager.normalize_theme_name(vals.get("APP_THEME", "medium"))
         self._apply_and_refresh_theme(theme_name)
+
+        collapsed_pref = vals.get("SIDEBAR_COLLAPSED", "0").strip().lower() in ("1", "true", "yes")
+        self._apply_sidebar_state(collapsed_pref, persist=False)
 
         self._device_stats.telemetry_url = (
             vals.get("TELEMETRY_URL", "").strip().rstrip("/") or self._device_stats.telemetry_url
         )
         self._device_stats.set_account(email_val)
         self.settings_page.update_login_devices([], email_val)
+
+    def _toggle_sidebar(self):
+        self._apply_sidebar_state(not self._sidebar_collapsed, persist=True)
+
+    def _apply_sidebar_state(self, collapsed: bool, persist: bool = True):
+        self._sidebar_collapsed = bool(collapsed)
+        self.sidebar.setFixedWidth(
+            self.SIDEBAR_COLLAPSED_W if collapsed else self.SIDEBAR_EXPANDED_W
+        )
+
+        # Header layout switches cleanly between horizontal (expanded) and compact vertical (collapsed)
+        if collapsed:
+            self.logo_lay.setDirection(QBoxLayout.Direction.TopToBottom)
+            self.logo_lay.setContentsMargins(8, 12, 8, 6)
+            self.logo_lay.setSpacing(6)
+            self.logo_lay.removeWidget(self.sidebar_toggle_btn)
+            self.logo_lay.removeWidget(self.sidebar_logo_icon)
+            self.logo_lay.insertWidget(0, self.sidebar_logo_icon, 0, Qt.AlignmentFlag.AlignHCenter)
+            self.logo_lay.insertWidget(1, self.sidebar_toggle_btn, 0, Qt.AlignmentFlag.AlignHCenter)
+            self.logo_text_w.setVisible(False)
+            self.sidebar_divider.setVisible(True)
+            self.sidebar_toggle_btn.setToolTip("Expand sidebar")
+            self.sidebar_logo_icon.setToolTip("JobMailer Studio")
+        else:
+            self.logo_lay.setDirection(QBoxLayout.Direction.LeftToRight)
+            self.logo_lay.setContentsMargins(14, 14, 10, 10)
+            self.logo_lay.setSpacing(9)
+            self.logo_lay.removeWidget(self.sidebar_toggle_btn)
+            self.logo_lay.removeWidget(self.sidebar_logo_icon)
+            self.logo_lay.insertWidget(0, self.sidebar_logo_icon, 0, Qt.AlignmentFlag.AlignVCenter)
+            self.logo_lay.insertWidget(2, self.sidebar_toggle_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+            self.logo_text_w.setVisible(True)
+            self.sidebar_divider.setVisible(False)
+            self.sidebar_toggle_btn.setToolTip("Collapse sidebar")
+            self.sidebar_logo_icon.setToolTip("")
+
+        # Nav items: icon-only + tooltips when collapsed; icon + label when expanded
+        for idx, btn in enumerate(self._nav_buttons):
+            raw_text = NAV_ITEMS[idx][1]
+            clean_label = self._nav_labels[idx]
+            btn.setProperty("collapsed", "true" if collapsed else "false")
+            if collapsed:
+                btn.setText("")
+                btn.setToolTip(clean_label)
+            else:
+                btn.setText(f"  {raw_text}")
+                btn.setToolTip("")
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+
+        # Unread badge styling & positioning on Mail Threads button + logo
+        if self.unread_nav_badge is not None:
+            if collapsed:
+                self.unread_nav_badge.setFixedHeight(16)
+                self.unread_nav_badge.setMinimumWidth(16)
+                self.unread_nav_badge.setStyleSheet(
+                    "background: #DC3B46; color: #FFFFFF; border: 1.5px solid #FFFFFF; "
+                    "border-radius: 8px; padding: 0 4px; font-size: 9px; font-weight: 700;"
+                )
+            else:
+                self.unread_nav_badge.setFixedHeight(19)
+                self.unread_nav_badge.setMinimumWidth(19)
+                self.unread_nav_badge.setStyleSheet(
+                    "background: #DC3B46; color: #FFFFFF; border: none; "
+                    "border-radius: 9px; padding: 0 5px; font-size: 10.5px; font-weight: 700;"
+                )
+        self._refresh_unread_badges()
+        QTimer.singleShot(0, self._position_unread_badges)
+
+        # Pinned section hidden when collapsed; compact star anchor shown at bottom
+        self.pin_label.setVisible(not collapsed)
+        self.pinned_frame.setVisible(not collapsed)
+        self.sidebar_pin_btn.setVisible(collapsed)
+        if collapsed:
+            if self._sb_lay.indexOf(self.sidebar_bottom_spacer) == -1:
+                idx_pin = self._sb_lay.indexOf(self.sidebar_pin_btn)
+                self._sb_lay.insertItem(idx_pin, self.sidebar_bottom_spacer)
+            self.footer_lbl.setText("M_v")
+            self.footer_lbl.setToolTip("Created by M_v — Click for info")
+        else:
+            self._sb_lay.removeItem(self.sidebar_bottom_spacer)
+            self.footer_lbl.setText("Created by M_v")
+            self.footer_lbl.setToolTip("About JobMailer Studio")
+
+        if persist:
+            self._save_env_key("SIDEBAR_COLLAPSED", "1" if collapsed else "0")
+
+    @staticmethod
+    def _save_env_key(key: str, value: str):
+        env_file = db.ENV_PATH
+        lines = []
+        if env_file.is_file():
+            with open(env_file, "r", encoding="utf-8") as fh:
+                lines = fh.readlines()
+        found = False
+        new_lines = []
+        for line in lines:
+            if line.strip().startswith(f"{key}="):
+                new_lines.append(f"{key}={value}\n")
+                found = True
+            else:
+                new_lines.append(line)
+        if not found:
+            if new_lines and not new_lines[-1].endswith("\n"):
+                new_lines[-1] += "\n"
+            new_lines.append(f"{key}={value}\n")
+        with open(env_file, "w", encoding="utf-8") as fh:
+            fh.writelines(new_lines)
 
     @Slot(str)
     def _on_theme_changed(self, theme_name: str):
@@ -374,12 +626,14 @@ class MainWindow(QMainWindow):
         # so nav icons, the refresh button and the status chip never get stuck
         # showing the previous theme's colors.
         theme = ThemeManager.get_theme()
-        self.refresh_btn.setIcon(make_icon("refresh", theme["btn_text"]))
+        self.refresh_btn.setIcon(make_icon("refresh", theme["nav_active_fg"]))
+        self.sidebar_toggle_btn.setIcon(make_icon("menu", theme["text_sub"], 18))
+        self.sidebar_pin_btn.setIcon(make_icon("star", theme["accent"], 16))
         for i, btn in enumerate(self._nav_buttons):
             is_active = btn.property("active") == "true"
             btn.setIcon(make_icon(
                 self._nav_icon_names[i],
-                theme["nav_active_fg"] if is_active else theme["text_sub"],
+                theme["nav_active_fg"] if is_active else theme["text_dim"],
             ))
         current_state = self.status_dot.property("statusState") or "err"
         self._set_status_state(current_state, self.status_text_lbl.text())
@@ -388,7 +642,10 @@ class MainWindow(QMainWindow):
 
     @Slot(str, str, str)
     def _on_credentials_saved(self, email_val, pw_val, name_val):
+        self._sender_name = name_val
         self._mailer = SmtpMailer(email_val, pw_val, name_val)
+        self.profiles_page.set_sender_name(name_val)
+        self._update_header_texts()
         self._device_stats.set_account(email_val)
         self._device_stats.ping_async()
         self._start_imap(email_val, pw_val)
@@ -459,15 +716,47 @@ class MainWindow(QMainWindow):
             self._set_toast_banner("", clear_ms=0, mail_id=None)
             self._open_thread_in_workspace(mid)
 
+    def eventFilter(self, obj, event):
+        if event.type() in (QEvent.Type.Resize, QEvent.Type.Move, QEvent.Type.Show):
+            if obj in (self._nav_buttons[3], self.sidebar_logo_icon):
+                self._position_unread_badges()
+        return super().eventFilter(obj, event)
+
+    def _position_unread_badges(self):
+        if self.unread_nav_badge is not None and len(self._nav_buttons) > 3:
+            btn = self._nav_buttons[3]
+            self.unread_nav_badge.adjustSize()
+            bw = max(self.unread_nav_badge.minimumWidth(), self.unread_nav_badge.width())
+            bh = self.unread_nav_badge.height()
+            if self._sidebar_collapsed:
+                self.unread_nav_badge.move(max(2, btn.width() - bw - 4), 2)
+            else:
+                self.unread_nav_badge.move(max(2, btn.width() - bw - 12), max(0, (btn.height() - bh) // 2))
+            self.unread_nav_badge.raise_()
+
+        if self.unread_logo_badge is not None and self.sidebar_logo_icon is not None:
+            self.unread_logo_badge.adjustSize()
+            bw = max(self.unread_logo_badge.minimumWidth(), self.unread_logo_badge.width())
+            geo = self.sidebar_logo_icon.geometry()
+            self.unread_logo_badge.move(max(0, geo.right() - bw // 2 - 2), max(0, geo.top() - 4))
+            self.unread_logo_badge.raise_()
+
     def _refresh_unread_badges(self):
         if self.unread_nav_badge is None:
             return
         total = db.total_unread_count()
+        txt = str(total) if total <= 99 else "99+"
         if total > 0:
-            self.unread_nav_badge.setText(str(total) if total <= 99 else "99+")
+            self.unread_nav_badge.setText(txt)
             self.unread_nav_badge.setVisible(True)
+            if self.unread_logo_badge is not None:
+                self.unread_logo_badge.setText(txt)
+                self.unread_logo_badge.setVisible(self._sidebar_collapsed)
         else:
             self.unread_nav_badge.setVisible(False)
+            if self.unread_logo_badge is not None:
+                self.unread_logo_badge.setVisible(False)
+        self._position_unread_badges()
 
     @Slot(bool)
     def _on_imap_status(self, connected: bool):
@@ -563,12 +852,14 @@ class MainWindow(QMainWindow):
         self.excel_page.refresh()
         self.refresh_pinned()
         self._refresh_unread_badges()
+        self._update_header_texts()
 
     def _on_thread_data_changed(self):
         self.dashboard_page.refresh()
         self.excel_page.refresh()
         self.refresh_pinned()
         self._refresh_unread_badges()
+        self._update_header_texts()
 
     def refresh_pinned(self):
         while self.pinned_layout.count() > 1:
@@ -581,6 +872,12 @@ class MainWindow(QMainWindow):
                     w.deleteLater()
 
         pinned = db.pinned_mails()
+        pin_cnt = len(pinned)
+        self.sidebar_pin_btn.setText(str(pin_cnt) if pin_cnt else "")
+        self.sidebar_pin_btn.setToolTip(
+            f"Pinned Important ({pin_cnt}) — Click to expand sidebar"
+            if pin_cnt else "Pinned Important — Click to expand sidebar"
+        )
         theme = ThemeManager.get_theme()
         for m in pinned:
             card = QFrame(self.pinned_frame)
@@ -694,9 +991,28 @@ class MainWindow(QMainWindow):
 
     # ─────────── System Tray Notifications ───────────
 
-    def _brand_icon(self) -> QIcon:
-        """The JobMailer Studio mark: the 'send' glyph on a jade rounded square.
-        Used for the window icon and the tray icon alike."""
+    @staticmethod
+    def _resolve_icon_path() -> Path | None:
+        candidates = [
+            db.BASE_DIR / "app_icon.ico",
+            Path(__file__).resolve().parent / "app_icon.ico",
+        ]
+        if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+            candidates.insert(0, Path(sys._MEIPASS) / "app_icon.ico")
+        for p in candidates:
+            if p.is_file():
+                return p
+        return None
+
+    @staticmethod
+    def _brand_icon() -> QIcon:
+        """Use the exact same mail icon as the .exe (app_icon.ico) everywhere."""
+        ico_path = MainWindow._resolve_icon_path()
+        if ico_path is not None:
+            ico = QIcon(str(ico_path))
+            if not ico.isNull():
+                return ico
+        # Safe DPR-aware fallback if app_icon.ico is absent
         theme = ThemeManager.get_theme()
         size = 64
         canvas = QPixmap(size, size)
@@ -707,9 +1023,22 @@ class MainWindow(QMainWindow):
         painter.setPen(Qt.PenStyle.NoPen)
         painter.drawRoundedRect(0, 0, size, size, size * 0.22, size * 0.22)
         glyph = make_pixmap("send", theme["btn_text"], int(size * 0.56))
-        painter.drawPixmap((size - glyph.width()) // 2, (size - glyph.height()) // 2, glyph)
+        lw = int(glyph.width() / glyph.devicePixelRatio())
+        lh = int(glyph.height() / glyph.devicePixelRatio())
+        painter.drawPixmap((size - lw) // 2, (size - lh) // 2, glyph)
         painter.end()
         return QIcon(canvas)
+
+    def _brand_pixmap(self, size: int = 32) -> QPixmap:
+        px = self._brand_icon().pixmap(QSize(size, size))
+        if px.isNull():
+            return make_pixmap("send", ThemeManager.get_theme()["accent"], size)
+        return px.scaled(
+            size,
+            size,
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
 
     def _setup_tray(self):
         self.tray = QSystemTrayIcon(self)
@@ -782,7 +1111,7 @@ class MainWindow(QMainWindow):
         lay.setSpacing(6)
 
         badge = QLabel(dlg)
-        badge.setPixmap(make_pixmap("send", theme["accent"], 34))
+        badge.setPixmap(self._brand_pixmap(40))
         badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lay.addWidget(badge)
 
@@ -821,9 +1150,17 @@ class MainWindow(QMainWindow):
 def main():
     db.init_db()
 
+    if sys.platform.startswith("win"):
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Mv.JobMailerStudio.Desktop")
+        except Exception:
+            pass
+
     app = QApplication(sys.argv)
     app.setApplicationName("JobMailer Studio")
     app.setApplicationVersion(APP_VERSION)
+    app.setWindowIcon(MainWindow._brand_icon())
 
     font = QFont("Segoe UI", 10)
     font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)

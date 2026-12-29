@@ -75,19 +75,62 @@ def is_newer(remote: str, local: str = APP_VERSION) -> bool:
     return _parse_version(remote) > _parse_version(local)
 
 
+def read_local_manifest() -> dict:
+    """Read bundled/local manifest.json if present (for offline release notes)."""
+    candidates = [
+        db.BASE_DIR / "manifest.json",
+        Path(__file__).resolve().parent / "manifest.json",
+    ]
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        candidates.insert(0, Path(sys._MEIPASS) / "manifest.json")
+    for p in candidates:
+        if p.is_file():
+            try:
+                return json.loads(p.read_text(encoding="utf-8"))
+            except Exception:
+                pass
+    return {}
+
+
 class _CheckWorker(QThread):
     finished_ok = Signal(dict)   # manifest dict, only when a newer version exists
     finished_none = Signal(str)  # human-readable reason, no update available / offline
+    checked_info = Signal(dict)  # structured real update metadata for Settings UI
 
     def run(self):
         manifest_url = get_manifest_url()
+        local_manifest = read_local_manifest()
+        local_notes = str(local_manifest.get("notes", "") or "").strip()
+
         if not manifest_url:
-            self.finished_none.emit("Auto-update is not configured yet (no manifest URL set).")
+            msg = "Auto-update is not configured yet (no manifest URL set)."
+            self.checked_info.emit({
+                "current_version": APP_VERSION,
+                "latest_version": None,
+                "last_updated": None,
+                "notes": local_notes or None,
+                "notes_is_local": bool(local_notes),
+                "update_available": False,
+                "status_text": msg,
+                "source_reachable": False,
+            })
+            self.finished_none.emit(msg)
             return
         try:
             import requests
         except ImportError:
-            self.finished_none.emit("The 'requests' package is required for update checks.")
+            msg = "The 'requests' package is required for update checks."
+            self.checked_info.emit({
+                "current_version": APP_VERSION,
+                "latest_version": None,
+                "last_updated": None,
+                "notes": local_notes or None,
+                "notes_is_local": bool(local_notes),
+                "update_available": False,
+                "status_text": msg,
+                "source_reachable": False,
+            })
+            self.finished_none.emit(msg)
             return
         try:
             resp = requests.get(manifest_url, timeout=6)
@@ -95,14 +138,55 @@ class _CheckWorker(QThread):
             data = resp.json()
         except Exception:
             # No internet, host unreachable, or bad manifest - fail silently.
-            self.finished_none.emit("Could not reach the update server. You're on the latest local build.")
+            msg = "Could not reach the update server. You're on the latest local build."
+            self.checked_info.emit({
+                "current_version": APP_VERSION,
+                "latest_version": None,
+                "last_updated": None,
+                "notes": local_notes or None,
+                "notes_is_local": bool(local_notes),
+                "update_available": False,
+                "status_text": msg,
+                "source_reachable": False,
+            })
+            self.finished_none.emit(msg)
             return
 
-        remote_version = str(data.get("version", "")).strip()
-        if remote_version and is_newer(remote_version):
+        remote_version = str(data.get("version", "") or "").strip() or None
+        remote_notes = str(data.get("notes", "") or "").strip() or None
+        last_updated = (
+            str(
+                data.get("last_updated")
+                or data.get("updated_at")
+                or data.get("release_date")
+                or data.get("date")
+                or resp.headers.get("Last-Modified")
+                or ""
+            ).strip()
+            or None
+        )
+        newer = bool(remote_version and is_newer(remote_version))
+        status_text = (
+            f"Update available (v{remote_version})"
+            if newer
+            else "You're already running the latest version."
+        )
+
+        self.checked_info.emit({
+            "current_version": APP_VERSION,
+            "latest_version": remote_version,
+            "last_updated": last_updated,
+            "notes": remote_notes,
+            "notes_is_local": False,
+            "update_available": newer,
+            "status_text": status_text,
+            "source_reachable": True,
+        })
+
+        if newer:
             self.finished_ok.emit(data)
         else:
-            self.finished_none.emit("You're already running the latest version.")
+            self.finished_none.emit(status_text)
 
 
 class _DownloadWorker(QThread):
@@ -145,6 +229,7 @@ class UpdateChecker(QObject):
     """
     update_available = Signal(dict)
     up_to_date        = Signal(str)
+    manifest_checked  = Signal(dict)
     check_failed       = Signal(str)
     download_progress  = Signal(int)
     download_done      = Signal(str)   # path to the downloaded installer/exe
@@ -161,6 +246,7 @@ class UpdateChecker(QObject):
         self._worker = _CheckWorker(self)
         self._worker.finished_ok.connect(self.update_available.emit)
         self._worker.finished_none.connect(self.up_to_date.emit)
+        self._worker.checked_info.connect(self.manifest_checked.emit)
         self._worker.start()
 
     def download_async(self, manifest: dict):

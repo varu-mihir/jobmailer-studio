@@ -28,6 +28,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import QFont, QColor, QIcon, QCursor, QDesktopServices
 from PySide6.QtWidgets import (
+    QBoxLayout,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -59,7 +60,23 @@ import database as db
 import excel_manager as em
 from styles import ThemeManager
 from icons import icon as make_icon, pixmap as make_pixmap
-from updater import APP_VERSION as _APP_VERSION_FOR_DISPLAY
+from updater import APP_VERSION as _APP_VERSION_FOR_DISPLAY, read_local_manifest
+
+
+def _get_saved_sender_name() -> str:
+    """Return saved SENDER_NAME from .env, or 'Your Name' if empty."""
+    if db.ENV_PATH.is_file():
+        try:
+            with open(db.ENV_PATH, "r", encoding="utf-8") as fh:
+                for line in fh:
+                    line = line.strip()
+                    if line.startswith("SENDER_NAME="):
+                        val = line.partition("=")[2].strip().strip("'\"")
+                        if val:
+                            return val
+        except Exception:
+            pass
+    return "Your Name"
 
 
 def _snippet(text: str, length: int = 140) -> str:
@@ -163,178 +180,435 @@ class StatusBadgeWidget(QWidget):
 BadgeLabel = StatusBadgeWidget
 
 
+def _make_avatar(letter: str, bg: str, fg: str, size: int = 38, parent=None) -> QLabel:
+    lbl = QLabel((letter or "?")[0].upper(), parent)
+    lbl.setFixedSize(size, size)
+    lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    lbl.setStyleSheet(
+        f"background: {bg}; color: {fg}; border: none; "
+        f"border-radius: {size // 2}px; font-size: {max(12, size // 3 + 1)}px; font-weight: 700;"
+    )
+    return lbl
+
+
 # ─────────────────────────────────────────────────────────────
 # 2. DASHBOARD PAGE
 # ─────────────────────────────────────────────────────────────
 
 class DashboardPage(QWidget):
     open_thread_requested = Signal(int)
+    open_threads_filter_requested = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        main_lay = QVBoxLayout(self)
-        main_lay.setContentsMargins(28, 24, 28, 24)
-        main_lay.setSpacing(20)
+        self._is_stacked = False
+        self._event_filter_target = "unread"
+        self._journey_boxes: list[tuple[QFrame, str, QLabel, QLabel]] = []
+        self._pill_chips: list[tuple[QLabel, str, str, str]] = []
+        self._profile_bars: list[QProgressBar] = []
 
-        # Header Section
-        head_lay = QHBoxLayout()
-        title_box = QVBoxLayout()
-        title_box.setSpacing(4)
-        h1 = QLabel("Application Analytics & Overview")
-        h1.setProperty("class", "heading")
-        h2 = QLabel("Real-time telemetry of outgoing job applications, Gmail responses, and bounce rates.")
-        h2.setProperty("class", "subheading")
-        title_box.addWidget(h1)
-        title_box.addWidget(h2)
-        head_lay.addLayout(title_box)
-        head_lay.addStretch()
-        main_lay.addLayout(head_lay)
+        outer_lay = QVBoxLayout(self)
+        outer_lay.setContentsMargins(0, 0, 0, 0)
+        outer_lay.setSpacing(0)
 
-        # KPI Metrics Grid
-        kpi_grid = QGridLayout()
-        kpi_grid.setSpacing(14)
+        self.scroll_area = QScrollArea()
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll_area.setStyleSheet("QScrollArea{background: transparent; border: none;}")
+        outer_lay.addWidget(self.scroll_area)
 
-        self.c_total     = StatCard("Total Sent", "0", "Applications dispatched", "stat_blue", self)
-        self.c_valid     = StatCard("Delivered", "0", "Inbox verified deliveries", "stat_teal", self)
-        self.c_replies   = StatCard("Replies Received", "0", "Direct responses from HR", "stat_green", self)
-        self.c_unread    = StatCard("Unread Replies", "0", "Awaiting review", "stat_amber", self)
-        self.c_bounced   = StatCard("Bounced / Failed", "0", "Undeliverable addresses", "stat_red", self)
-        self.c_rate      = StatCard("Net Reply Rate", "0.0%", "Excludes bounced emails", "stat_indigo", self)
+        content = QWidget()
+        self.scroll_area.setWidget(content)
+        main_lay = QVBoxLayout(content)
+        main_lay.setContentsMargins(24, 10, 24, 20)
+        main_lay.setSpacing(14)
 
-        kpi_grid.addWidget(self.c_total,   0, 0)
-        kpi_grid.addWidget(self.c_valid,   0, 1)
-        kpi_grid.addWidget(self.c_replies, 0, 2)
-        kpi_grid.addWidget(self.c_unread,  1, 0)
-        kpi_grid.addWidget(self.c_bounced, 1, 1)
-        kpi_grid.addWidget(self.c_rate,    1, 2)
-        main_lay.addLayout(kpi_grid)
+        # ── Event / Reminder Strip ──
+        self.event_banner = QFrame()
+        self.event_banner.setCursor(Qt.CursorShape.PointingHandCursor)
+        eb_lay = QHBoxLayout(self.event_banner)
+        eb_lay.setContentsMargins(16, 10, 14, 10)
+        eb_lay.setSpacing(12)
 
-        # Content Split: Profile Performance & Recent Activity
-        split_h = QHBoxLayout()
-        split_h.setSpacing(16)
+        self.event_icon = QLabel(self.event_banner)
+        self.event_icon.setStyleSheet("background: transparent; border: none;")
+        eb_lay.addWidget(self.event_icon)
 
-        # Profile Performance Card
-        prof_card = QFrame()
-        prof_card.setProperty("class", "card")
-        p_lay = QVBoxLayout(prof_card)
-        p_lay.setContentsMargins(18, 16, 18, 16)
-        p_lay.setSpacing(12)
+        self.event_lbl = QLabel("", self.event_banner)
+        self.event_lbl.setWordWrap(True)
+        eb_lay.addWidget(self.event_lbl, 1)
 
-        p_title = QLabel("PERFORMANCE BY JOB PROFILE")
-        p_title.setProperty("class", "sectionHeader")
-        p_lay.addWidget(p_title)
+        self.event_btn = QPushButton("Open", self.event_banner)
+        self.event_btn.setProperty("class", "btnCompact")
+        self.event_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.event_btn.clicked.connect(
+            lambda: self.open_threads_filter_requested.emit(self._event_filter_target)
+        )
+        eb_lay.addWidget(self.event_btn)
 
-        self.prof_table = QTableWidget(0, 4)
-        self.prof_table.setHorizontalHeaderLabels(["Profile Name", "Sent", "Replies", "Net Rate"])
-        self.prof_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        self.prof_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        self.prof_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        self.prof_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
-        self.prof_table.verticalHeader().setDefaultSectionSize(40)
-        self.prof_table.verticalHeader().setVisible(False)
-        self.prof_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self.prof_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        p_lay.addWidget(self.prof_table)
-        split_h.addWidget(prof_card, 1)
+        def _on_banner_click(ev):
+            if ev.button() == Qt.MouseButton.LeftButton:
+                ev.accept()
+                self.open_threads_filter_requested.emit(self._event_filter_target)
+        self.event_banner.mousePressEvent = _on_banner_click
+        main_lay.addWidget(self.event_banner)
 
-        # Recent Activity Card
-        act_card = QFrame()
-        act_card.setProperty("class", "card")
-        a_lay = QVBoxLayout(act_card)
-        a_lay.setContentsMargins(18, 16, 18, 16)
-        a_lay.setSpacing(12)
+        # ── Top Card: Your application journey ──
+        journey_card = QFrame()
+        journey_card.setProperty("class", "card")
+        j_lay = QVBoxLayout(journey_card)
+        j_lay.setContentsMargins(22, 18, 22, 20)
+        j_lay.setSpacing(14)
 
-        a_title = QLabel("LATEST THREAD ACTIVITY")
-        a_title.setProperty("class", "sectionHeader")
-        a_lay.addWidget(a_title)
+        j_head = QHBoxLayout()
+        j_head.setSpacing(10)
+        j_title = QLabel("Your application journey", journey_card)
+        j_title.setStyleSheet("font-size: 16.5px; font-weight: 700;")
+        j_head.addWidget(j_title)
+        j_head.addStretch()
 
-        self.act_table = QTableWidget(0, 3)
-        self.act_table.setHorizontalHeaderLabels(["Contact / Company", "Status", "Date / Time"])
-        self.act_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        self.act_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
-        self.act_table.setColumnWidth(1, 110)
-        self.act_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
-        self.act_table.setColumnWidth(2, 170)
-        self.act_table.horizontalHeader().setMinimumSectionSize(90)
-        self.act_table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.act_table.setTextElideMode(Qt.TextElideMode.ElideRight)
-        # Row height 44px for unclipped status badges
-        self.act_table.verticalHeader().setDefaultSectionSize(44)
-        self.act_table.verticalHeader().setVisible(False)
-        self.act_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self.act_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.act_table.itemDoubleClicked.connect(self._on_activity_clicked)
-        a_lay.addWidget(self.act_table)
-        split_h.addWidget(act_card, 1)
+        self.chip_unread = QLabel("0 unread", journey_card)
+        self.chip_bounced = QLabel("0 bounced", journey_card)
+        self.chip_reviewed = QLabel("0 handled", journey_card)
+        self._pill_chips = [
+            (self.chip_unread, "status_warn_bg", "status_warn_fg", "status_warn_bd"),
+            (self.chip_bounced, "badge_bnc_bg", "badge_bnc_fg", "badge_bnc_bd"),
+            (self.chip_reviewed, "badge_sent_bg", "badge_sent_fg", "badge_sent_bd"),
+        ]
+        for chip_lbl, _, _, _ in self._pill_chips:
+            j_head.addWidget(chip_lbl)
+        j_lay.addLayout(j_head)
 
-        main_lay.addLayout(split_h, 1)
+        self.seg_row = QHBoxLayout()
+        self.seg_row.setSpacing(8)
+
+        seg_defs = [
+            ("nav_active_bg", "0", "Sent total • 0 today"),
+            ("bubble_out_bg", "0", "Delivered, 0 bounced"),
+            ("badge_rep_bg",  "0", "Replied, 0.0% reply rate"),
+        ]
+        for bg_key, init_val, init_sub in seg_defs:
+            box = QFrame(journey_card)
+            v_lay = QVBoxLayout(box)
+            v_lay.setContentsMargins(20, 16, 20, 16)
+            v_lay.setSpacing(4)
+            val_lbl = QLabel(init_val, box)
+            val_lbl.setStyleSheet("font-size: 32px; font-weight: 700; background: transparent; border: none;")
+            sub_lbl = QLabel(init_sub, box)
+            sub_lbl.setProperty("class", "subheading")
+            sub_lbl.setWordWrap(True)
+            v_lay.addWidget(val_lbl)
+            v_lay.addWidget(sub_lbl)
+            self._journey_boxes.append((box, bg_key, val_lbl, sub_lbl))
+            self.seg_row.addWidget(box, 1)
+
+        j_lay.addLayout(self.seg_row)
+        main_lay.addWidget(journey_card)
+
+        # ── Bottom 2-Column Split: Waiting for a reply | Profile replies & Latest replies ──
+        self.split_lay = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self.split_lay.setContentsMargins(0, 0, 0, 0)
+        self.split_lay.setSpacing(18)
+
+        # Left Card: Waiting for a reply
+        self.wait_card = QFrame()
+        self.wait_card.setProperty("class", "card")
+        w_lay = QVBoxLayout(self.wait_card)
+        w_lay.setContentsMargins(22, 18, 22, 18)
+        w_lay.setSpacing(12)
+
+        w_title = QLabel("Waiting for a reply", self.wait_card)
+        w_title.setStyleSheet("font-size: 16.5px; font-weight: 700;")
+        w_lay.addWidget(w_title)
+
+        self.wait_list_lay = QVBoxLayout()
+        self.wait_list_lay.setSpacing(8)
+        w_lay.addLayout(self.wait_list_lay)
+        w_lay.addStretch()
+
+        self.wait_hint = QLabel("Replies show up here automatically.", self.wait_card)
+        self.wait_hint.setProperty("class", "dimText")
+        w_lay.addWidget(self.wait_hint)
+
+        self.split_lay.addWidget(self.wait_card, 1)
+
+        # Right Card: Which profile gets replies + Latest replies
+        self.right_card = QFrame()
+        self.right_card.setProperty("class", "card")
+        r_lay = QVBoxLayout(self.right_card)
+        r_lay.setContentsMargins(22, 18, 22, 18)
+        r_lay.setSpacing(14)
+
+        p_title = QLabel("Which profile gets replies", self.right_card)
+        p_title.setStyleSheet("font-size: 16.5px; font-weight: 700;")
+        r_lay.addWidget(p_title)
+
+        self.prof_bars_lay = QVBoxLayout()
+        self.prof_bars_lay.setSpacing(12)
+        r_lay.addLayout(self.prof_bars_lay)
+
+        r_lay.addSpacing(4)
+        lr_title = QLabel("Latest replies", self.right_card)
+        lr_title.setStyleSheet("font-size: 16.5px; font-weight: 700;")
+        r_lay.addWidget(lr_title)
+
+        self.replies_list_lay = QVBoxLayout()
+        self.replies_list_lay.setSpacing(8)
+        r_lay.addLayout(self.replies_list_lay)
+        r_lay.addStretch()
+
+        self.split_lay.addWidget(self.right_card, 1)
+        main_lay.addLayout(self.split_lay, 1)
+
+        self.refresh_theme()
+        QTimer.singleShot(0, self._update_responsive_layout)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._update_responsive_layout()
+
+    def _update_responsive_layout(self):
+        should_stack = self.width() < 800
+        if should_stack != self._is_stacked:
+            self._is_stacked = should_stack
+            self.split_lay.setDirection(
+                QBoxLayout.Direction.TopToBottom if should_stack else QBoxLayout.Direction.LeftToRight
+            )
 
     def refresh_theme(self):
-        for card in (self.c_total, self.c_valid, self.c_replies, self.c_unread, self.c_bounced, self.c_rate):
-            card.refresh_theme()
+        theme = ThemeManager.get_theme()
+        for box, bg_key, val_lbl, sub_lbl in self._journey_boxes:
+            box.setStyleSheet(
+                f"QFrame{{background: {theme[bg_key]}; border: none; border-radius: 14px;}}"
+            )
+            val_lbl.setStyleSheet(
+                f"font-size: 32px; font-weight: 700; color: {theme['text']}; background: transparent; border: none;"
+            )
+            sub_lbl.setStyleSheet(
+                f"font-size: 12.5px; color: {theme['text_sub']}; background: transparent; border: none;"
+            )
+        for chip_lbl, bg_k, fg_k, bd_k in self._pill_chips:
+            chip_lbl.setStyleSheet(
+                f"background: {theme[bg_k]}; color: {theme[fg_k]}; border: 1px solid {theme[bd_k]}; "
+                "border-radius: 11px; padding: 3px 10px; font-size: 11px; font-weight: 700;"
+            )
         self.refresh()
+
+    @staticmethod
+    def _clear_layout(lay: QVBoxLayout):
+        while lay.count():
+            item = lay.takeAt(0)
+            if item:
+                w = item.widget()
+                if w:
+                    w.hide()
+                    w.setParent(None)
+                    w.deleteLater()
 
     def refresh(self):
         s = db.stats()
-        self.c_total.set_value(str(s["total"]), f"{s['today']} sent today")
-        self.c_valid.set_value(str(s["valid_sent"]), "Delivered to inboxes")
-        self.c_replies.set_value(str(s["replies"]), f"{s['checked']} reviewed & handled")
-        self.c_unread.set_value(str(s["unread"]), "Require your attention")
-        self.c_bounced.set_value(str(s["bounced"]), "Excluded from reply rate")
-        self.c_rate.set_value(f"{s['rate']:.1f}%", f"{s['replies']} replies / {s['valid_sent']} delivered")
+        theme = ThemeManager.get_theme()
 
-        # Profiles breakdown
-        profiles = db.breakdown_by_profile()
-        self.prof_table.setRowCount(len(profiles))
-        for r, p in enumerate(profiles):
-            sent = p.get("sent", 0)
-            rep  = p.get("replied", 0)
-            bnc  = p.get("bounced", 0)
-            valid = max(0, sent - bnc)
-            rate = (rep / valid * 100) if valid else 0.0
+        # Event / Reminder Banner
+        unread = int(s["unread"] or 0)
+        bounced = int(s["bounced"] or 0)
+        waiting = max(0, int(s["valid_sent"] or 0) - int(s["replies"] or 0))
+        if unread > 0:
+            self._event_filter_target = "unread"
+            self.event_lbl.setText(
+                f"{unread} new HR repl{'y' if unread == 1 else 'ies'} received — review and reply now."
+            )
+            self.event_btn.setText("View Replies")
+            self.event_btn.setVisible(True)
+            bg, fg, bd, ico_name = theme["status_ok_bg"], theme["status_ok_fg"], theme["status_ok_bd"], "inbox"
+        elif bounced > 0:
+            self._event_filter_target = "bounced"
+            self.event_lbl.setText(
+                f"{bounced} bounced email{'s' if bounced != 1 else ''} detected — click to inspect delivery errors."
+            )
+            self.event_btn.setText("View Bounced")
+            self.event_btn.setVisible(True)
+            bg, fg, bd, ico_name = theme["status_err_bg"], theme["status_err_fg"], theme["status_err_bd"], "alert"
+        elif waiting > 0:
+            self._event_filter_target = "pending"
+            self.event_lbl.setText(
+                f"{waiting} application{'s' if waiting != 1 else ''} waiting for a reply — open Mail Threads to follow up."
+            )
+            self.event_btn.setText("View Pending")
+            self.event_btn.setVisible(True)
+            bg, fg, bd, ico_name = theme["nav_active_bg"], theme["nav_active_fg"], theme["border"], "clock"
+        else:
+            self._event_filter_target = "all"
+            self.event_lbl.setText("All caught up — no unread replies or pending alerts.")
+            self.event_btn.setVisible(False)
+            bg, fg, bd, ico_name = theme["bg_card"], theme["text_sub"], theme["border_subtle"], "check_circle"
 
-            it_name = QTableWidgetItem(p.get("label", "General"))
-            it_sent = QTableWidgetItem(str(sent))
-            it_rep  = QTableWidgetItem(str(rep))
-            it_rate = QTableWidgetItem(f"{rate:.1f}%")
+        self.event_banner.setStyleSheet(
+            f"QFrame{{background: {bg}; border: 1px solid {bd}; border-radius: 14px;}}"
+        )
+        self.event_icon.setPixmap(make_pixmap(ico_name, fg, 16))
+        self.event_lbl.setStyleSheet(
+            f"font-size: 12.5px; font-weight: 700; color: {fg}; background: transparent; border: none;"
+        )
+        self.event_btn.setStyleSheet(
+            f"QPushButton{{background: {theme['accent']}; color: {theme['btn_text']}; border: none; "
+            "border-radius: 9px; padding: 4px 12px; font-size: 11.5px; font-weight: 700;}"
+            f"QPushButton:hover{{background: {theme['accent_hov']};}}"
+        )
 
-            it_sent.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            it_rep.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            it_rate.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+        # Journey stats & chips
+        self._journey_boxes[0][2].setText(str(s["total"]))
+        self._journey_boxes[0][3].setText(f"Sent total • {s['today']} today")
+        self._journey_boxes[1][2].setText(str(s["valid_sent"]))
+        self._journey_boxes[1][3].setText(f"Delivered, {s['bounced']} bounced")
+        self._journey_boxes[2][2].setText(str(s["replies"]))
+        self._journey_boxes[2][3].setText(f"Replied, {s['rate']:.1f}% reply rate")
 
-            self.prof_table.setItem(r, 0, it_name)
-            self.prof_table.setItem(r, 1, it_sent)
-            self.prof_table.setItem(r, 2, it_rep)
-            self.prof_table.setItem(r, 3, it_rate)
+        self.chip_unread.setText(f"{s['unread']} unread")
+        self.chip_bounced.setText(f"{s['bounced']} bounced")
+        self.chip_reviewed.setText(f"{s['checked']} handled")
 
-        # Recent activities (last 10 emails)
-        recent_mails = db.list_mails()[:10]
-        self.act_table.clearContents()
-        self.act_table.setRowCount(0)
-        self.act_table.setRowCount(len(recent_mails))
-        for r, m in enumerate(recent_mails):
-            contact_str = f"{m.get('hr_name') or m.get('recipient')} ({m.get('company') or 'Ad-hoc'})"
-            it_c = QTableWidgetItem(contact_str)
-            it_c.setData(Qt.ItemDataRole.UserRole, m["id"])
+        w0 = max(2, min(6, s["total"] or 3))
+        w1 = max(2, min(6, s["valid_sent"] or 3))
+        w2 = max(2, min(5, max(2, s["replies"])))
+        self.seg_row.setStretch(0, w0)
+        self.seg_row.setStretch(1, w1)
+        self.seg_row.setStretch(2, w2)
 
-            kind, badge_text = db.get_thread_tag(m)
-            replied = bool(m.get("replied", 0))
+        # Waiting for a reply list
+        self._clear_layout(self.wait_list_lay)
+        pending_mails = db.list_mails(status="pending")[:5]
+        if not pending_mails:
+            empty_w = QLabel("No applications currently waiting for a reply.", self.wait_card)
+            empty_w.setProperty("class", "dimText")
+            empty_w.setWordWrap(True)
+            self.wait_list_lay.addWidget(empty_w)
+        else:
+            for m in pending_mails:
+                row_f = QFrame(self.wait_card)
+                row_f.setProperty("class", "subItemCard")
+                r_lay = QHBoxLayout(row_f)
+                r_lay.setContentsMargins(12, 10, 12, 10)
+                r_lay.setSpacing(12)
 
-            badge_widget = StatusBadgeWidget(kind=kind, text=badge_text)
-            it_dt = QTableWidgetItem(m.get("reply_at") if replied else m.get("sent_at", ""))
-            it_dt.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                hr_name = (m.get("hr_name") or "").strip()
+                comp = (m.get("company") or "").strip()
+                display_name = f"{hr_name}, {comp}" if (hr_name and comp) else (hr_name or comp or m.get("recipient", ""))
+                avatar_char = (hr_name or comp or m.get("recipient") or "?")[0]
+                r_lay.addWidget(_make_avatar(avatar_char, theme["accent"], theme["btn_text"], 36, row_f))
 
-            self.act_table.setItem(r, 0, it_c)
-            self.act_table.setCellWidget(r, 1, badge_widget)
-            self.act_table.setItem(r, 2, it_dt)
+                txt_col = QVBoxLayout()
+                txt_col.setSpacing(2)
+                n_lbl = QLabel(display_name, row_f)
+                n_lbl.setStyleSheet(f"font-size: 13px; font-weight: 700; color: {theme['text']}; background: transparent; border: none;")
+                prof = m.get("profile_name") or "General"
+                sent_at = (m.get("sent_at") or "")[:16]
+                s_lbl = QLabel(f"{prof} • sent {sent_at}", row_f)
+                s_lbl.setStyleSheet(f"font-size: 11.5px; color: {theme['text_dim']}; background: transparent; border: none;")
+                txt_col.addWidget(n_lbl)
+                txt_col.addWidget(s_lbl)
+                r_lay.addLayout(txt_col, 1)
 
-    def _on_activity_clicked(self, item):
-        row = item.row()
-        item0 = self.act_table.item(row, 0)
-        if item0:
-            mail_id = item0.data(Qt.ItemDataRole.UserRole)
-            if mail_id:
-                self.open_thread_requested.emit(mail_id)
+                fu_btn = QPushButton("Follow up", row_f)
+                fu_btn.setProperty("class", "btnPrimary btnCompact")
+                fu_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                mid = m["id"]
+                fu_btn.clicked.connect(lambda _ch=False, mail_id=mid: self.open_thread_requested.emit(mail_id))
+                r_lay.addWidget(fu_btn)
+                self.wait_list_lay.addWidget(row_f)
+
+        # Which profile gets replies (progress bars)
+        self._clear_layout(self.prof_bars_lay)
+        self._profile_bars.clear()
+        profiles = db.breakdown_by_profile()[:5]
+        if not profiles:
+            empty_p = QLabel("Send applications with a Job Profile to see reply performance.", self.right_card)
+            empty_p.setProperty("class", "dimText")
+            empty_p.setWordWrap(True)
+            self.prof_bars_lay.addWidget(empty_p)
+        else:
+            for p in profiles:
+                sent = int(p.get("sent", 0) or 0)
+                rep = int(p.get("replied", 0) or 0)
+                bnc = int(p.get("bounced", 0) or 0)
+                valid = max(1, sent - bnc)
+                pct = int(round(min(100.0, rep / valid * 100.0))) if sent > 0 else 0
+
+                p_wrap = QWidget(self.right_card)
+                pw_lay = QVBoxLayout(p_wrap)
+                pw_lay.setContentsMargins(0, 0, 0, 0)
+                pw_lay.setSpacing(6)
+
+                top_r = QHBoxLayout()
+                p_name = QLabel(p.get("label", "General"), p_wrap)
+                p_name.setStyleSheet(f"font-size: 13px; font-weight: 700; color: {theme['text']};")
+                p_cnt = QLabel(f"{rep} of {sent} replied", p_wrap)
+                p_cnt.setStyleSheet(f"font-size: 12.5px; color: {theme['text_sub']};")
+                top_r.addWidget(p_name)
+                top_r.addStretch()
+                top_r.addWidget(p_cnt)
+                pw_lay.addLayout(top_r)
+
+                bar = QProgressBar(p_wrap)
+                bar.setRange(0, 100)
+                bar.setValue(pct)
+                bar.setTextVisible(False)
+                bar.setFixedHeight(9)
+                bar.setStyleSheet(
+                    f"QProgressBar{{background: {theme['bg']}; border: none; border-radius: 4px; min-height: 9px; max-height: 9px;}}"
+                    f"QProgressBar::chunk{{background: {theme['accent']}; border-radius: 4px;}}"
+                )
+                self._profile_bars.append(bar)
+                pw_lay.addWidget(bar)
+                self.prof_bars_lay.addWidget(p_wrap)
+
+        # Latest replies list
+        self._clear_layout(self.replies_list_lay)
+        replied_mails = db.list_mails(status="replied")[:4]
+        if not replied_mails:
+            empty_r = QLabel("No replies yet — incoming responses appear here live.", self.right_card)
+            empty_r.setProperty("class", "dimText")
+            empty_r.setWordWrap(True)
+            self.replies_list_lay.addWidget(empty_r)
+        else:
+            for m in replied_mails:
+                row_f = QFrame(self.right_card)
+                row_f.setProperty("class", "subItemCard")
+                row_f.setCursor(Qt.CursorShape.PointingHandCursor)
+                r_lay = QHBoxLayout(row_f)
+                r_lay.setContentsMargins(12, 10, 12, 10)
+                r_lay.setSpacing(12)
+
+                hr_name = (m.get("hr_name") or "").strip()
+                comp = (m.get("company") or "").strip()
+                display_name = f"{hr_name}, {comp}" if (hr_name and comp) else (hr_name or comp or m.get("recipient", ""))
+                avatar_char = (hr_name or comp or m.get("recipient") or "?")[0]
+                r_lay.addWidget(_make_avatar(avatar_char, theme["accent"], theme["btn_text"], 36, row_f))
+
+                txt_col = QVBoxLayout()
+                txt_col.setSpacing(2)
+                n_lbl = QLabel(display_name, row_f)
+                n_lbl.setStyleSheet(f"font-size: 13px; font-weight: 700; color: {theme['text']}; background: transparent; border: none;")
+                snip = _snippet(m.get("reply_snippet") or m.get("subject", ""), 55)
+                s_lbl = QLabel(snip, row_f)
+                s_lbl.setStyleSheet(f"font-size: 12px; color: {theme['text_dim']}; background: transparent; border: none;")
+                txt_col.addWidget(n_lbl)
+                txt_col.addWidget(s_lbl)
+                r_lay.addLayout(txt_col, 1)
+
+                kind, badge_text = db.get_thread_tag(m)
+                r_lay.addWidget(StatusBadgeWidget(kind=kind, text=badge_text, parent=row_f))
+
+                mid = m["id"]
+                def _make_click(mail_id):
+                    def _on_press(ev):
+                        if ev.button() == Qt.MouseButton.LeftButton:
+                            ev.accept()
+                            self.open_thread_requested.emit(mail_id)
+                    return _on_press
+                row_f.mousePressEvent = _make_click(mid)
+                self.replies_list_lay.addWidget(row_f)
 
 
 # ─────────────────────────────────────────────────────────────
@@ -453,6 +727,7 @@ class BulkMailerPage(QWidget):
         self.get_mailer = get_mailer_fn
         self._worker = None
         self._recipients: list[dict] = []
+        self._is_stacked = False
 
         # Entire page wrapped in smooth QScrollArea with matching background
         outer_lay = QVBoxLayout(self)
@@ -462,45 +737,46 @@ class BulkMailerPage(QWidget):
         self.scroll_area = QScrollArea()
         self.scroll_area.setWidgetResizable(True)
         self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.scroll_area.setStyleSheet("QScrollArea{background: transparent; border: none;}")
         outer_lay.addWidget(self.scroll_area)
 
         content = QWidget()
         self.scroll_area.setWidget(content)
         lay = QVBoxLayout(content)
-        lay.setContentsMargins(28, 24, 28, 24)
-        lay.setSpacing(18)
+        lay.setContentsMargins(28, 12, 28, 24)
+        lay.setSpacing(16)
 
-        # Header
-        h1 = QLabel("Bulk Job Application Dispatcher")
-        h1.setProperty("class", "heading")
-        h2 = QLabel("Personalized 1-to-1 outreach with automated duplicate protection and signature integration.")
-        h2.setProperty("class", "subheading")
-        lay.addWidget(h1)
-        lay.addWidget(h2)
+        # Responsive 2-column body (side-by-side on normal windows, stacked vertically on small windows)
+        self.cards_lay = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self.cards_lay.setContentsMargins(0, 0, 0, 0)
+        self.cards_lay.setSpacing(18)
 
-        # Card 1: Job Profile & Template Selection
-        p_card = QFrame()
-        p_card.setProperty("class", "card")
-        p_lay = QVBoxLayout(p_card)
-        p_lay.setContentsMargins(20, 18, 20, 18)
+        # ── Left Container: Job Profile & Template ──
+        self.message_card = QFrame()
+        self.message_card.setProperty("class", "card")
+        self.message_card.setMinimumWidth(310)
+        self.message_card.setMaximumWidth(450)
+        p_lay = QVBoxLayout(self.message_card)
+        p_lay.setContentsMargins(22, 20, 22, 20)
         p_lay.setSpacing(12)
 
-        p_title = QLabel("SELECT JOB PROFILE & TEMPLATE")
+        p_title = QLabel("1. MESSAGE & PROFILE")
         p_title.setProperty("class", "sectionHeader")
         p_lay.addWidget(p_title)
 
-        p_row = QHBoxLayout()
-        p_row.setSpacing(12)
+        lbl_prof = QLabel("Job profile")
+        lbl_prof.setProperty("class", "fieldLabel")
+        p_lay.addWidget(lbl_prof)
+
         self.profile_combo = QComboBox()
         self.profile_combo.setMinimumHeight(40)
         self.profile_combo.currentIndexChanged.connect(self._on_profile_selected)
-        p_row.addWidget(self.profile_combo, 2)
+        p_lay.addWidget(self.profile_combo)
 
-        self.resume_badge = QLabel("No resume attached")
-        self.resume_badge.setProperty("class", "dimText")
-        p_row.addWidget(self.resume_badge, 1)
-        p_lay.addLayout(p_row)
+        lbl_subj = QLabel("Subject")
+        lbl_subj.setProperty("class", "fieldLabel")
+        p_lay.addWidget(lbl_subj)
 
         self.subj_preview = QLineEdit()
         self.subj_preview.setMinimumHeight(40)
@@ -508,28 +784,46 @@ class BulkMailerPage(QWidget):
         self.subj_preview.setPlaceholderText("Subject template preview...")
         p_lay.addWidget(self.subj_preview)
 
+        lbl_body = QLabel("Body")
+        lbl_body.setProperty("class", "fieldLabel")
+        p_lay.addWidget(lbl_body)
+
         self.body_preview = QPlainTextEdit()
-        self.body_preview.setMinimumHeight(120)
+        self.body_preview.setMinimumHeight(150)
         self.body_preview.setReadOnly(True)
         self.body_preview.setPlaceholderText("Body template preview...")
-        p_lay.addWidget(self.body_preview)
+        p_lay.addWidget(self.body_preview, 1)
+
+        lbl_sig = QLabel("Signature")
+        lbl_sig.setProperty("class", "fieldLabel")
+        p_lay.addWidget(lbl_sig)
 
         self.footer_preview = QLineEdit()
         self.footer_preview.setMinimumHeight(40)
         self.footer_preview.setReadOnly(True)
         self.footer_preview.setPlaceholderText("Signature / Footer preview...")
         p_lay.addWidget(self.footer_preview)
-        lay.addWidget(p_card)
 
-        # Card 2: Recipient Queue Manager
-        q_card = QFrame()
-        q_card.setProperty("class", "card")
-        q_lay = QVBoxLayout(q_card)
-        q_lay.setContentsMargins(20, 18, 20, 18)
+        res_row = QHBoxLayout()
+        res_row.setContentsMargins(0, 4, 0, 0)
+        self.resume_badge = QLabel("No resume attached")
+        self.resume_badge.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        res_row.addWidget(self.resume_badge)
+        res_row.addStretch()
+        p_lay.addLayout(res_row)
+
+        self.cards_lay.addWidget(self.message_card, 2)
+
+        # ── Middle / Right Container: Recipients & Dispatch ──
+        self.recipients_card = QFrame()
+        self.recipients_card.setProperty("class", "card")
+        self.recipients_card.setMinimumWidth(360)
+        q_lay = QVBoxLayout(self.recipients_card)
+        q_lay.setContentsMargins(22, 20, 22, 20)
         q_lay.setSpacing(14)
 
         q_head = QHBoxLayout()
-        q_title = QLabel("RECIPIENT DISPATCH QUEUE")
+        q_title = QLabel("2. RECIPIENTS & SEND")
         q_title.setProperty("class", "sectionHeader")
         q_head.addWidget(q_title)
         q_head.addStretch()
@@ -539,34 +833,49 @@ class BulkMailerPage(QWidget):
         q_head.addWidget(self.count_lbl)
         q_lay.addLayout(q_head)
 
-        # Quick Add Row (All inputs enforced at 40px height)
-        add_row = QHBoxLayout()
-        add_row.setSpacing(10)
+        # Quick Add Row (Inputs + Add button)
+        add_grid = QGridLayout()
+        add_grid.setSpacing(10)
+
+        lbl_em = QLabel("Email")
+        lbl_em.setProperty("class", "fieldLabel")
+        lbl_hr = QLabel("HR Name")
+        lbl_hr.setProperty("class", "fieldLabel")
+        lbl_co = QLabel("Company")
+        lbl_co.setProperty("class", "fieldLabel")
+        add_grid.addWidget(lbl_em, 0, 0)
+        add_grid.addWidget(lbl_hr, 0, 1)
+        add_grid.addWidget(lbl_co, 0, 2)
 
         self.in_email = QLineEdit()
         self.in_email.setMinimumHeight(40)
-        self.in_email.setPlaceholderText("Recipient Email (e.g. hr@company.com)")
-        add_row.addWidget(self.in_email, 3)
+        self.in_email.setPlaceholderText("hr@company.com")
+        add_grid.addWidget(self.in_email, 1, 0)
 
         self.in_hr = QLineEdit()
         self.in_hr.setMinimumHeight(40)
-        self.in_hr.setPlaceholderText("HR / Recruiter Name")
-        add_row.addWidget(self.in_hr, 2)
+        self.in_hr.setPlaceholderText("Recruiter name")
+        add_grid.addWidget(self.in_hr, 1, 1)
 
         self.in_company = QLineEdit()
         self.in_company.setMinimumHeight(40)
-        self.in_company.setPlaceholderText("Company Name")
-        add_row.addWidget(self.in_company, 2)
+        self.in_company.setPlaceholderText("Company")
+        add_grid.addWidget(self.in_company, 1, 2)
 
-        self.add_btn = QPushButton("  Add to Queue")
+        self.add_btn = QPushButton("  Add")
         self.add_btn.setIcon(make_icon("plus", ThemeManager.get_theme()["btn_text"]))
         self.add_btn.setIconSize(QSize(14, 14))
         self.add_btn.setProperty("class", "btnPrimary")
         self.add_btn.setMinimumHeight(40)
         self.add_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.add_btn.clicked.connect(self._add_single_recipient)
-        add_row.addWidget(self.add_btn, 1)
-        q_lay.addLayout(add_row)
+        add_grid.addWidget(self.add_btn, 1, 3)
+
+        add_grid.setColumnStretch(0, 3)
+        add_grid.setColumnStretch(1, 2)
+        add_grid.setColumnStretch(2, 2)
+        add_grid.setColumnStretch(3, 0)
+        q_lay.addLayout(add_grid)
 
         # Secondary Actions: CSV & Clear
         btn_bar = QHBoxLayout()
@@ -593,19 +902,22 @@ class BulkMailerPage(QWidget):
         btn_bar.addStretch()
         q_lay.addLayout(btn_bar)
 
-        # Recipient Table (min-height 250px, row height 42px)
+        # Recipient Table
         self.queue_table = QTableWidget(0, 4)
-        self.queue_table.setMinimumHeight(250)
-        self.queue_table.setHorizontalHeaderLabels(["Email Address", "HR Name", "Company", "Duplicate Guard Status"])
+        self.queue_table.setMinimumHeight(240)
+        self.queue_table.setShowGrid(False)
+        self.queue_table.setHorizontalHeaderLabels(["Email", "Name", "Company", "Duplicate check"])
         self.queue_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.queue_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         self.queue_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        self.queue_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
-        self.queue_table.horizontalHeader().setMinimumSectionSize(160)
-        self.queue_table.verticalHeader().setDefaultSectionSize(42)
+        self.queue_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
+        self.queue_table.setColumnWidth(3, 155)
+        self.queue_table.horizontalHeader().setMinimumSectionSize(80)
+        self.queue_table.verticalHeader().setDefaultSectionSize(46)
         self.queue_table.verticalHeader().setVisible(False)
         self.queue_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        q_lay.addWidget(self.queue_table)
+        self.queue_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        q_lay.addWidget(self.queue_table, 1)
 
         # Duplicate Guard Setting & Banner
         dup_bar = QHBoxLayout()
@@ -618,28 +930,21 @@ class BulkMailerPage(QWidget):
 
         self.warning_banner = QLabel("")
         self._apply_text_tone(self.warning_banner, "danger", bold=True, size=13)
+        self.warning_banner.setWordWrap(True)
         self.warning_banner.setVisible(False)
         q_lay.addWidget(self.warning_banner)
 
-        lay.addWidget(q_card)
-
-        # Card 3: Dispatch Status & Actions Card
-        send_card = QFrame()
-        send_card.setProperty("class", "card")
-        s_lay = QVBoxLayout(send_card)
-        s_lay.setContentsMargins(20, 18, 20, 18)
-        s_lay.setSpacing(12)
-
         self.progress_bar = QProgressBar()
         self.progress_bar.setVisible(False)
-        s_lay.addWidget(self.progress_bar)
+        q_lay.addWidget(self.progress_bar)
 
-        # In-place status label (NO MODAL POPUP!)
         self.status_lbl = QLabel("")
         self.status_lbl.setProperty("class", "fieldLabel")
-        s_lay.addWidget(self.status_lbl)
+        self.status_lbl.setWordWrap(True)
+        q_lay.addWidget(self.status_lbl)
 
         btn_row = QHBoxLayout()
+        btn_row.setSpacing(10)
         self.send_btn = QPushButton("  Start Bulk Send (1-to-1 Safe Delivery)")
         self.send_btn.setIcon(make_icon("send", ThemeManager.get_theme()["btn_text"]))
         self.send_btn.setIconSize(QSize(15, 15))
@@ -658,8 +963,38 @@ class BulkMailerPage(QWidget):
         self.stop_btn.clicked.connect(self._stop_sending)
         btn_row.addWidget(self.stop_btn, 1)
 
-        s_lay.addLayout(btn_row)
-        lay.addWidget(send_card)
+        q_lay.addLayout(btn_row)
+
+        self.cards_lay.addWidget(self.recipients_card, 3)
+        lay.addLayout(self.cards_lay, 1)
+        QTimer.singleShot(0, self._update_responsive_layout)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._update_responsive_layout()
+
+    def _update_responsive_layout(self):
+        should_stack = self.width() < 820
+        if should_stack != self._is_stacked:
+            self._is_stacked = should_stack
+            if should_stack:
+                self.cards_lay.setDirection(QBoxLayout.Direction.TopToBottom)
+                self.message_card.setMaximumWidth(16777215)
+                self.message_card.setMinimumWidth(0)
+                self.recipients_card.setMinimumWidth(0)
+            else:
+                self.cards_lay.setDirection(QBoxLayout.Direction.LeftToRight)
+                self.message_card.setMinimumWidth(310)
+                self.message_card.setMaximumWidth(450)
+                self.recipients_card.setMinimumWidth(360)
+
+    def _style_resume_pill(self, bg_key: str, fg_key: str, bd_key: str):
+        theme = ThemeManager.get_theme()
+        self.resume_badge.setStyleSheet(
+            f"background: {theme[bg_key]}; color: {theme[fg_key]}; "
+            f"border: 1px solid {theme[bd_key]}; border-radius: 11px; "
+            "padding: 4px 12px; font-size: 12px; font-weight: 700;"
+        )
 
     @staticmethod
     def _apply_text_tone(lbl: QLabel, tone_key: str, bold: bool = True, size: int = 13):
@@ -694,21 +1029,21 @@ class BulkMailerPage(QWidget):
             self.subj_preview.setText(p.get("subject", ""))
             self.body_preview.setPlainText(p.get("body", ""))
             footer = (p.get("footer") or "").strip()
-            self.footer_preview.setText(f"Footer: {footer}" if footer else "No signature footer configured")
+            self.footer_preview.setText(footer if footer else "No signature footer configured")
 
             res = p.get("resume", "")
             if res:
-                self.resume_badge.setText(f"Resume attached: {res}")
-                self._apply_text_tone(self.resume_badge, "success", bold=False, size=13)
+                self.resume_badge.setText(f"Resume: {res}")
+                self._style_resume_pill("badge_rep_bg", "badge_rep_fg", "badge_rep_bd")
             else:
                 self.resume_badge.setText("No PDF resume attached")
-                self._apply_text_tone(self.resume_badge, "warning", bold=False, size=13)
+                self._style_resume_pill("status_warn_bg", "status_warn_fg", "status_warn_bd")
         else:
             self.subj_preview.clear()
             self.body_preview.clear()
             self.footer_preview.clear()
             self.resume_badge.setText("No profile selected")
-            self._apply_text_tone(self.resume_badge, "text_dim", bold=False, size=13)
+            self._style_resume_pill("badge_sent_bg", "badge_sent_fg", "badge_sent_bd")
 
         self._check_duplicates_in_queue()
 
@@ -778,6 +1113,13 @@ class BulkMailerPage(QWidget):
 
     def _refresh_table(self):
         self.count_lbl.setText(f"{len(self._recipients)} contacts queued")
+        for r in range(self.queue_table.rowCount()):
+            w = self.queue_table.cellWidget(r, 3)
+            if w:
+                w.hide()
+                self.queue_table.removeCellWidget(r, 3)
+                w.deleteLater()
+        self.queue_table.clearContents()
         self.queue_table.setRowCount(len(self._recipients))
         for r, item in enumerate(self._recipients):
             it_em = QTableWidgetItem(item.get("email", ""))
@@ -799,18 +1141,27 @@ class BulkMailerPage(QWidget):
         dup_count = 0
         cooldown = db.get_cooldown_days()
 
-        theme = ThemeManager.get_theme()
         for r, item in enumerate(self._recipients):
+            old_w = self.queue_table.cellWidget(r, 3)
+            if old_w:
+                old_w.hide()
+                self.queue_table.removeCellWidget(r, 3)
+                old_w.deleteLater()
             em = item.get("email", "")
             is_dup, reason, _ = db.check_duplicate(em, profile_id=p_id, cooldown_days=cooldown)
             if is_dup:
                 dup_count += 1
-                it_st = QTableWidgetItem(f"{reason}")
-                it_st.setForeground(QColor(theme["danger"]))
+                badge = StatusBadgeWidget("followup", "Duplicate")
+                badge.setToolTip(reason)
             else:
-                it_st = QTableWidgetItem("Clean (Ready)")
-                it_st.setForeground(QColor(theme["success"]))
-            self.queue_table.setItem(r, 3, it_st)
+                badge = StatusBadgeWidget("replied", "Ready")
+            self.queue_table.setCellWidget(r, 3, badge)
+
+        total_n = len(self._recipients)
+        self.count_lbl.setText(
+            f"{total_n} contact{'s' if total_n != 1 else ''} queued"
+            + (f", {dup_count} duplicate{'s' if dup_count != 1 else ''}" if dup_count else "")
+        )
 
         if dup_count > 0 and not self.chk_override.isChecked():
             self.warning_banner.setText(f"{dup_count} contact(s) are duplicates or under {cooldown}-day cooldown. They will be safely skipped.")
@@ -889,52 +1240,41 @@ class JobProfilesPage(QWidget):
         super().__init__(parent)
         self._current_profile_id = None
         self._initial_load = True
+        self._profile_cards: list[tuple[int, QFrame]] = []
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(28, 24, 28, 24)
-        lay.setSpacing(18)
-
-        # Header
-        h1 = QLabel("Job Profiles & Service Templates")
-        h1.setProperty("class", "heading")
-        h2 = QLabel("Manage job application templates, personalized subject tags, signature footers, and PDF resumes.")
-        h2.setProperty("class", "subheading")
-        lay.addWidget(h1)
-        lay.addWidget(h2)
+        lay.setContentsMargins(28, 12, 28, 24)
+        lay.setSpacing(16)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
 
-        # Left: Profiles List
+        # Left: Profiles Card List (Matches reference rounded cards with avatar)
         left_card = QFrame()
         left_card.setProperty("class", "card")
         l_lay = QVBoxLayout(left_card)
-        l_lay.setContentsMargins(18, 16, 18, 16)
+        l_lay.setContentsMargins(18, 18, 18, 18)
         l_lay.setSpacing(12)
 
-        l_head = QHBoxLayout()
-        lt = QLabel("PROFILES")
-        lt.setProperty("class", "sectionHeader")
-        l_head.addWidget(lt)
-        l_head.addStretch()
-
-        self.new_btn = QPushButton("  New Profile")
+        self.new_btn = QPushButton("  New profile")
         self.new_btn.setIcon(make_icon("plus", ThemeManager.get_theme()["btn_text"]))
         self.new_btn.setIconSize(QSize(14, 14))
         self.new_btn.setProperty("class", "btnPrimary")
         self.new_btn.setMinimumHeight(40)
+        self.new_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.new_btn.clicked.connect(self._new_profile)
-        l_head.addWidget(self.new_btn)
-        l_lay.addLayout(l_head)
+        l_lay.addWidget(self.new_btn)
 
-        self.prof_table = QTableWidget(0, 1)
-        self.prof_table.setHorizontalHeaderLabels(["Profile Name"])
-        self.prof_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        self.prof_table.verticalHeader().setDefaultSectionSize(40)
-        self.prof_table.verticalHeader().setVisible(False)
-        self.prof_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self.prof_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.prof_table.itemSelectionChanged.connect(self._on_table_selected)
-        l_lay.addWidget(self.prof_table)
+        self.prof_scroll = QScrollArea()
+        self.prof_scroll.setWidgetResizable(True)
+        self.prof_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.prof_scroll.setStyleSheet("QScrollArea{background: transparent; border: none;}")
+        self.prof_list_container = QWidget()
+        self.prof_list_lay = QVBoxLayout(self.prof_list_container)
+        self.prof_list_lay.setContentsMargins(0, 0, 0, 0)
+        self.prof_list_lay.setSpacing(8)
+        self.prof_list_lay.addStretch()
+        self.prof_scroll.setWidget(self.prof_list_container)
+        l_lay.addWidget(self.prof_scroll, 1)
         splitter.addWidget(left_card)
 
         # Right: Template Editor wrapped in QScrollArea
@@ -946,15 +1286,11 @@ class JobProfilesPage(QWidget):
         right_card = QFrame()
         right_card.setProperty("class", "card")
         r_lay = QVBoxLayout(right_card)
-        r_lay.setContentsMargins(24, 20, 24, 20)
-        r_lay.setSpacing(14)
-
-        rt = QLabel("TEMPLATE EDITOR")
-        rt.setProperty("class", "sectionHeader")
-        r_lay.addWidget(rt)
+        r_lay.setContentsMargins(24, 22, 24, 22)
+        r_lay.setSpacing(12)
 
         # Profile Name
-        lbl_n = QLabel("Profile Title")
+        lbl_n = QLabel("Profile name")
         lbl_n.setProperty("class", "fieldLabel")
         r_lay.addWidget(lbl_n)
         self.in_name = QLineEdit()
@@ -963,34 +1299,37 @@ class JobProfilesPage(QWidget):
         r_lay.addWidget(self.in_name)
 
         # Subject Template
-        lbl_s = QLabel("Email Subject (Supports {company} and {hr_name} tags)")
+        sender_sample = _get_saved_sender_name()
+        lbl_s = QLabel("Subject, supports {company} and {hr_name}")
         lbl_s.setProperty("class", "fieldLabel")
         r_lay.addWidget(lbl_s)
         self.in_subj = QLineEdit()
         self.in_subj.setMinimumHeight(40)
-        self.in_subj.setPlaceholderText("e.g. Application for Full-Stack Role at {company} – Mihir Varu")
+        self.in_subj.setPlaceholderText(f"e.g. Application for Full-Stack Role at {{company}} – {sender_sample}")
         r_lay.addWidget(self.in_subj)
 
         # Body Template
-        lbl_b = QLabel("Email Body Template")
+        lbl_b = QLabel("Body")
         lbl_b.setProperty("class", "fieldLabel")
         r_lay.addWidget(lbl_b)
         self.in_body = QPlainTextEdit()
-        self.in_body.setMinimumHeight(150)
+        self.in_body.setMinimumHeight(165)
         self.in_body.setPlaceholderText("Hi {hr_name},\n\nI am writing to express my interest in joining {company}...")
         r_lay.addWidget(self.in_body)
 
         # Email Footer / Signature Field
-        lbl_f = QLabel("Email Footer / Signature (Appended automatically to emails)")
+        lbl_f = QLabel("Signature")
         lbl_f.setProperty("class", "fieldLabel")
         r_lay.addWidget(lbl_f)
         self.in_footer = QTextEdit()
-        self.in_footer.setFixedHeight(90)
-        self.in_footer.setPlaceholderText("Best regards,\nYour Name\n+1 (555) 000-0000 | linkedin.com/in/yourprofile")
+        self.in_footer.setFixedHeight(86)
+        self.in_footer.setPlaceholderText(
+            f"Best regards,\n{sender_sample}\n+1 (555) 000-0000 | linkedin.com/in/yourprofile"
+        )
         r_lay.addWidget(self.in_footer)
 
         # Resume PDF Attachment
-        lbl_r = QLabel("PDF Resume Attachment")
+        lbl_r = QLabel("Resume PDF")
         lbl_r.setProperty("class", "fieldLabel")
         r_lay.addWidget(lbl_r)
 
@@ -1000,34 +1339,37 @@ class JobProfilesPage(QWidget):
         self.resume_path_lbl.setObjectName("resumePathBox")
         res_row.addWidget(self.resume_path_lbl, 3)
 
+        r_lay.addLayout(res_row)
+        self._attached_resume_name = ""
+
+        # Bottom Actions (Matches reference: Save profile | Browse PDF | Delete)
+        act_row = QHBoxLayout()
+        act_row.setSpacing(10)
+
+        self.save_btn = QPushButton("  Save profile")
+        self.save_btn.setIcon(make_icon("save", ThemeManager.get_theme()["btn_text"]))
+        self.save_btn.setIconSize(QSize(14, 14))
+        self.save_btn.setProperty("class", "btnPrimary")
+        self.save_btn.setMinimumHeight(40)
+        self.save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.save_btn.clicked.connect(self._save_profile)
+        act_row.addWidget(self.save_btn)
+
         self.browse_btn = QPushButton("  Browse PDF")
         self.browse_btn.setIcon(make_icon("folder", ThemeManager.get_theme()["text"]))
         self.browse_btn.setIconSize(QSize(14, 14))
         self.browse_btn.setProperty("class", "btnSecondary")
         self.browse_btn.setMinimumHeight(40)
+        self.browse_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.browse_btn.clicked.connect(self._browse_resume)
-        res_row.addWidget(self.browse_btn, 1)
-        r_lay.addLayout(res_row)
-
-        self._attached_resume_name = ""
-
-        # Bottom Actions (Uniform 40px buttons)
-        act_row = QHBoxLayout()
-        act_row.setSpacing(10)
-
-        self.save_btn = QPushButton("  Save Profile")
-        self.save_btn.setIcon(make_icon("save", ThemeManager.get_theme()["btn_text"]))
-        self.save_btn.setIconSize(QSize(14, 14))
-        self.save_btn.setProperty("class", "btnPrimary")
-        self.save_btn.setMinimumHeight(40)
-        self.save_btn.clicked.connect(self._save_profile)
-        act_row.addWidget(self.save_btn)
+        act_row.addWidget(self.browse_btn)
 
         self.del_btn = QPushButton("  Delete")
         self.del_btn.setIcon(make_icon("trash", ThemeManager.get_theme()["danger"]))
         self.del_btn.setIconSize(QSize(14, 14))
         self.del_btn.setProperty("class", "btnDanger")
         self.del_btn.setMinimumHeight(40)
+        self.del_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.del_btn.clicked.connect(self._delete_profile)
         act_row.addWidget(self.del_btn)
 
@@ -1039,8 +1381,17 @@ class JobProfilesPage(QWidget):
 
         right_scroll.setWidget(right_card)
         splitter.addWidget(right_scroll)
-        splitter.setSizes([280, 640])
+        splitter.setSizes([270, 680])
         lay.addWidget(splitter, 1)
+
+    def set_sender_name(self, name: str):
+        display_name = (name or "").strip() or "Your Name"
+        self.in_subj.setPlaceholderText(
+            f"e.g. Application for Full-Stack Role at {{company}} – {display_name}"
+        )
+        self.in_footer.setPlaceholderText(
+            f"Best regards,\n{display_name}\n+1 (555) 000-0000 | linkedin.com/in/yourprofile"
+        )
 
     def refresh_theme(self):
         theme = ThemeManager.get_theme()
@@ -1049,25 +1400,67 @@ class JobProfilesPage(QWidget):
         self.browse_btn.setIcon(make_icon("folder", theme["text"]))
         self.del_btn.setIcon(make_icon("trash", theme["danger"]))
         self.profile_status.setStyleSheet(f"font-size: 13px; font-weight: 600; color: {theme['success']};")
+        self.refresh()
 
     def refresh(self):
-        profiles = db.list_profiles()
-        self.prof_table.blockSignals(True)
-        self.prof_table.setRowCount(len(profiles))
-        selected_row = -1
-        for r, p in enumerate(profiles):
-            it = QTableWidgetItem(p["name"])
-            it.setData(Qt.ItemDataRole.UserRole, p["id"])
-            self.prof_table.setItem(r, 0, it)
-            if self._current_profile_id is not None and p["id"] == self._current_profile_id:
-                selected_row = r
-        self.prof_table.blockSignals(False)
+        while self.prof_list_lay.count() > 1:
+            child = self.prof_list_lay.takeAt(0)
+            if child and child.widget():
+                w = child.widget()
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
+        self._profile_cards.clear()
 
-        if selected_row != -1:
-            self.prof_table.selectRow(selected_row)
-        elif profiles and self._initial_load and self._current_profile_id is None:
-            self.prof_table.selectRow(0)
+        profiles = db.list_profiles()
+        theme = ThemeManager.get_theme()
+
+        first_id = profiles[0]["id"] if profiles else None
+        if self._initial_load and self._current_profile_id is None and first_id is not None:
+            self._select_profile(first_id)
         self._initial_load = False
+
+        for p in profiles:
+            pid = p["id"]
+            card = QFrame(self.prof_list_container)
+            card.setProperty("class", "profileItemCard")
+            card.setProperty("selected", "true" if pid == self._current_profile_id else "false")
+            card.setCursor(Qt.CursorShape.PointingHandCursor)
+
+            c_lay = QHBoxLayout(card)
+            c_lay.setContentsMargins(12, 10, 12, 10)
+            c_lay.setSpacing(12)
+
+            c_lay.addWidget(_make_avatar(p["name"] or "P", theme["accent"], theme["btn_text"], 36, card))
+
+            txt_col = QVBoxLayout()
+            txt_col.setSpacing(2)
+            t_lbl = QLabel(p["name"], card)
+            t_lbl.setStyleSheet(f"font-size: 13.5px; font-weight: 700; color: {theme['text']}; background: transparent; border: none;")
+            sub_txt = "Resume attached" if p.get("resume") else "Template"
+            s_lbl = QLabel(sub_txt, card)
+            s_lbl.setStyleSheet(f"font-size: 11.5px; color: {theme['text_dim']}; background: transparent; border: none;")
+            txt_col.addWidget(t_lbl)
+            txt_col.addWidget(s_lbl)
+            c_lay.addLayout(txt_col, 1)
+
+            def _make_click(profile_id):
+                def _on_press(ev):
+                    if ev.button() == Qt.MouseButton.LeftButton:
+                        ev.accept()
+                        self._select_profile(profile_id)
+                return _on_press
+            card.mousePressEvent = _make_click(pid)
+
+            self.prof_list_lay.insertWidget(self.prof_list_lay.count() - 1, card)
+            self._profile_cards.append((pid, card))
+
+        if not profiles:
+            empty_lbl = QLabel("No job profiles yet.\nClick 'New profile' to create one.", self.prof_list_container)
+            empty_lbl.setProperty("class", "dimText")
+            empty_lbl.setWordWrap(True)
+            empty_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.prof_list_lay.insertWidget(0, empty_lbl)
 
     def _new_profile(self, keep_status: bool = False):
         self._current_profile_id = None
@@ -1077,22 +1470,18 @@ class JobProfilesPage(QWidget):
         self.in_footer.clear()
         self._attached_resume_name = ""
         self.resume_path_lbl.setText("No PDF resume attached")
-        self.prof_table.blockSignals(True)
-        self.prof_table.clearSelection()
-        self.prof_table.blockSignals(False)
+        for _pid, card in self._profile_cards:
+            card.setProperty("selected", "false")
+            card.style().unpolish(card)
+            card.style().polish(card)
         if not keep_status:
             self.profile_status.clear()
         self.in_name.setFocus()
 
-    def _on_table_selected(self):
-        rows = self.prof_table.selectedItems()
-        if not rows:
-            return
-        p_id = rows[0].data(Qt.ItemDataRole.UserRole)
+    def _select_profile(self, p_id: int):
         p = db.get_profile(p_id)
         if not p:
             return
-
         self._current_profile_id = p["id"]
         self.in_name.setText(p["name"])
         self.in_subj.setText(p.get("subject", ""))
@@ -1104,6 +1493,10 @@ class JobProfilesPage(QWidget):
         else:
             self.resume_path_lbl.setText("No PDF resume attached")
         self.profile_status.clear()
+        for pid, card in self._profile_cards:
+            card.setProperty("selected", "true" if pid == p_id else "false")
+            card.style().unpolish(card)
+            card.style().polish(card)
 
     def _browse_resume(self):
         path, _ = QFileDialog.getOpenFileName(self, "Select PDF Resume", "", "PDF Files (*.pdf)")
@@ -1184,8 +1577,8 @@ class StructuredMessageCard(QFrame):
             dir_text = "HR REPLY"
 
         card_lay = QVBoxLayout(self)
-        card_lay.setContentsMargins(14, 12, 14, 12)
-        card_lay.setSpacing(8)
+        card_lay.setContentsMargins(12, 10, 12, 10)
+        card_lay.setSpacing(6)
 
         # ── ZONE 1: TOP HEADER STRIP (CLICKABLE) ──
         self.header_bar = QFrame(self)
@@ -1264,8 +1657,8 @@ class StructuredMessageCard(QFrame):
         self.body_container.setObjectName("msgBodyBox")
         self.body_container.setProperty("class", "msgBodyBox")
         b_lay = QVBoxLayout(self.body_container)
-        b_lay.setContentsMargins(14, 12, 14, 10)
-        b_lay.setSpacing(8)
+        b_lay.setContentsMargins(12, 10, 12, 8)
+        b_lay.setSpacing(6)
 
         # Main message content (isolated from old quoted email)
         body_text = QLabel(self.clean_body, self.body_container)
@@ -1353,34 +1746,14 @@ class ThreadFeedItem(QFrame):
         is_unread = bool(mail_data.get("replied") and not mail_data.get("is_read") and not mail_data.get("checked"))
         self.setProperty("unread", "true" if is_unread else "false")
 
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(12, 10, 12, 10)
-        lay.setSpacing(5)
-
-        # Line 1 (Bold): HR Name — Company Name
-        top_h = QHBoxLayout()
-        top_h.setSpacing(6)
-
+        theme = ThemeManager.get_theme()
         st = mail_data.get("status", "Sent")
         replied = bool(mail_data.get("replied", 0))
-        theme = ThemeManager.get_theme()
-
-        if st == "Bounced":
-            dot_color = theme["danger"]
-        elif replied or st == "Replied":
-            dot_color = theme["success"]
-        else:
-            dot_color = theme["disabled_fg"]
-
-        dot_lbl = QLabel(self)
-        dot_lbl.setStyleSheet("border: none; background: transparent;")
-        dot_lbl.setPixmap(make_pixmap("dot", dot_color, 8))
-        top_h.addWidget(dot_lbl)
 
         hr_name = mail_data.get("hr_name", "").strip()
         comp    = mail_data.get("company", "").strip()
         if hr_name and comp:
-            line1_text = f"{hr_name} — {comp}"
+            line1_text = f"{hr_name}, {comp}"
         elif hr_name:
             line1_text = hr_name
         elif comp:
@@ -1388,41 +1761,57 @@ class ThreadFeedItem(QFrame):
         else:
             line1_text = mail_data.get("recipient", "")
 
+        outer = QHBoxLayout(self)
+        outer.setContentsMargins(12, 11, 12, 11)
+        outer.setSpacing(12)
+
+        avatar_char = (hr_name or comp or mail_data.get("recipient") or "?")[0]
+        outer.addWidget(_make_avatar(avatar_char, theme["accent"], theme["btn_text"], 38, self))
+
+        lay = QVBoxLayout()
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(4)
+
+        # Row 1: Title + Unread / Time
+        top_h = QHBoxLayout()
+        top_h.setSpacing(6)
+
         title_lbl = QLabel(line1_text, self)
         title_lbl.setObjectName("threadTitle")
+        title_lbl.setMinimumWidth(0)
+        title_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         top_h.addWidget(title_lbl, 1)
 
-        # Unread numeric notification pill (WhatsApp / Instagram style)
+        ts = mail_data.get("reply_at") if replied else mail_data.get("sent_at", "")
+        dt_lbl = QLabel(ts[11:16] if len(ts) >= 16 else ts[:10], self)
+        dt_lbl.setObjectName("threadDate")
+        top_h.addWidget(dt_lbl)
+
         self.unread_badge = None
         if is_unread:
             unread_cnt = max(1, int(mail_data.get("unread_count") or 1))
             self.unread_badge = QLabel(str(unread_cnt) if unread_cnt <= 99 else "99+", self)
             self.unread_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            self.unread_badge.setFixedHeight(20)
-            self.unread_badge.setMinimumWidth(20)
+            self.unread_badge.setFixedHeight(19)
+            self.unread_badge.setMinimumWidth(19)
             self.unread_badge.setStyleSheet(
                 "background: #DC3B46; color: #FFFFFF; border: none; "
-                "border-radius: 10px; padding: 0 6px; font-size: 11px; font-weight: 700;"
+                "border-radius: 9px; padding: 0 5px; font-size: 10.5px; font-weight: 700;"
             )
             self.unread_badge.setToolTip(f"{unread_cnt} unread repl{'y' if unread_cnt == 1 else 'ies'}")
             top_h.addWidget(self.unread_badge)
 
         lay.addLayout(top_h)
 
-        # Line 2: Profile Tag + Snippet
-        snip = mail_data.get("reply_snippet") or mail_data.get("subject", "")
-        snip_lbl = QLabel(_snippet(snip, 65), self)
-        snip_lbl.setObjectName("threadSnippet")
-        lay.addWidget(snip_lbl)
-
-        # Line 3: Timestamp, Pin Star & Conversation Turn Tag
+        # Row 2: Snippet + Pin Star + Status Pill
         bot_h = QHBoxLayout()
         bot_h.setSpacing(6)
-        ts = mail_data.get("reply_at") if replied else mail_data.get("sent_at", "")
-        dt_lbl = QLabel(ts[:16] if ts else "", self)
-        dt_lbl.setObjectName("threadDate")
-        bot_h.addWidget(dt_lbl)
-        bot_h.addStretch()
+        snip = mail_data.get("reply_snippet") or mail_data.get("subject", "")
+        snip_lbl = QLabel(_snippet(snip, 36), self)
+        snip_lbl.setObjectName("threadSnippet")
+        snip_lbl.setMinimumWidth(0)
+        snip_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        bot_h.addWidget(snip_lbl, 1)
 
         if mail_data.get("pinned"):
             pin_lbl = QLabel(self)
@@ -1446,11 +1835,12 @@ class ThreadFeedItem(QFrame):
         tag_pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
         tag_pill.setStyleSheet(
             f"background: {t_bg}; color: {t_fg}; border: 1px solid {t_bd}; "
-            "border-radius: 9px; padding: 1px 8px; font-size: 10px; font-weight: 700;"
+            "border-radius: 10px; padding: 1px 8px; font-size: 10px; font-weight: 700;"
         )
         bot_h.addWidget(tag_pill)
 
         lay.addLayout(bot_h)
+        outer.addLayout(lay, 1)
 
     def set_selected(self, selected: bool):
         self.setProperty("selected", "true" if selected else "false")
@@ -1490,7 +1880,7 @@ class MailHistoryPage(QWidget):
 
         self.setObjectName("mailHistoryPage")
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(20, 16, 20, 16)
+        lay.setContentsMargins(24, 10, 24, 20)
         lay.setSpacing(14)
 
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -1547,6 +1937,7 @@ class MailHistoryPage(QWidget):
         self.feed_scroll = QScrollArea()
         self.feed_scroll.setWidgetResizable(True)
         self.feed_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.feed_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.feed_scroll.setStyleSheet("QScrollArea{background: transparent; border: none;}")
         self.feed_container = QWidget()
         self.feed_list_lay = QVBoxLayout(self.feed_container)
@@ -1570,12 +1961,24 @@ class MailHistoryPage(QWidget):
         self.chat_header.setObjectName("threadChatHeader")
         self.chat_header.setProperty("class", "card")
         ch_lay = QHBoxLayout(self.chat_header)
-        ch_lay.setContentsMargins(18, 12, 18, 12)
+        ch_lay.setContentsMargins(16, 12, 16, 12)
         ch_lay.setSpacing(12)
 
+        t_theme = ThemeManager.get_theme()
+        self.th_avatar = _make_avatar("?", t_theme["accent"], t_theme["btn_text"], 36, self.chat_header)
+        self.th_avatar.setVisible(False)
+        ch_lay.addWidget(self.th_avatar)
+
+        th_txt_col = QVBoxLayout()
+        th_txt_col.setSpacing(1)
         self.th_title = QLabel("Select a thread to view conversation")
         self.th_title.setObjectName("threadTitleHeader")
-        ch_lay.addWidget(self.th_title, 2)
+        self.th_sub = QLabel("")
+        self.th_sub.setProperty("class", "dimText")
+        self.th_sub.setVisible(False)
+        th_txt_col.addWidget(self.th_title)
+        th_txt_col.addWidget(self.th_sub)
+        ch_lay.addLayout(th_txt_col, 2)
 
         self.th_badge = StatusBadgeWidget("sent", "Sent")
         self.th_badge.setVisible(False)
@@ -1603,6 +2006,7 @@ class MailHistoryPage(QWidget):
         self.chat_scroll = QScrollArea()
         self.chat_scroll.setWidgetResizable(True)
         self.chat_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.chat_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.chat_scroll.setStyleSheet("QScrollArea{background: transparent; border: none;}")
         self.chat_container = QWidget()
         self.chat_messages_lay = QVBoxLayout(self.chat_container)
@@ -1617,13 +2021,13 @@ class MailHistoryPage(QWidget):
         self.reply_card.setObjectName("threadReplyCard")
         self.reply_card.setProperty("class", "card")
         rc_lay = QVBoxLayout(self.reply_card)
-        rc_lay.setContentsMargins(16, 12, 16, 12)
-        rc_lay.setSpacing(10)
+        rc_lay.setContentsMargins(14, 10, 14, 10)
+        rc_lay.setSpacing(8)
 
         self.reply_text = QTextEdit()
         self.reply_text.setPlaceholderText("Write follow-up email in this thread...")
-        self.reply_text.setMinimumHeight(70)
-        self.reply_text.setMaximumHeight(110)
+        self.reply_text.setMinimumHeight(54)
+        self.reply_text.setMaximumHeight(84)
         rc_lay.addWidget(self.reply_text)
 
         rc_bot = QHBoxLayout()
@@ -1652,7 +2056,7 @@ class MailHistoryPage(QWidget):
         chat_lay.addWidget(self.reply_card)
 
         self.splitter.addWidget(chat_pane)
-        self.splitter.setSizes([340, 680])
+        self.splitter.setSizes([370, 660])
         lay.addWidget(self.splitter, 1)
 
         self._set_status_filter("all")
@@ -1758,8 +2162,22 @@ class MailHistoryPage(QWidget):
         # Header Info
         hr_name = mail.get("hr_name", "").strip()
         comp    = mail.get("company", "").strip()
-        title_str = f"{hr_name} — {comp}" if (hr_name and comp) else (hr_name or comp or mail.get("recipient"))
-        self.th_title.setText(title_str)
+        theme = ThemeManager.get_theme()
+        self.th_avatar.setText(((hr_name or comp or mail.get("recipient") or "?")[0]).upper())
+        self.th_avatar.setStyleSheet(
+            f"background: {theme['accent']}; color: {theme['btn_text']}; border: none; "
+            "border-radius: 18px; font-size: 13px; font-weight: 700;"
+        )
+        self.th_avatar.setVisible(True)
+        self.th_title.setText(hr_name or comp or mail.get("recipient"))
+        if comp and hr_name:
+            self.th_sub.setText(f"{comp} • {mail.get('recipient', '')}")
+            self.th_sub.setVisible(True)
+        elif mail.get("recipient"):
+            self.th_sub.setText(mail.get("recipient", ""))
+            self.th_sub.setVisible(True)
+        else:
+            self.th_sub.setVisible(False)
 
         replied = bool(mail.get("replied", 0))
         tag_kind, tag_text = db.get_thread_tag(mail)
@@ -1785,12 +2203,22 @@ class MailHistoryPage(QWidget):
                 w.setParent(None)
                 w.deleteLater()
 
-        # Load Chronological Structured Cards
+        # Load Chronological Structured Cards (outgoing right-aligned, incoming left-aligned)
         messages = db.get_thread(mail_id)
         for i, m in enumerate(messages):
             is_latest = (i == len(messages) - 1)
             card = StructuredMessageCard(m, is_latest=is_latest, parent=self.chat_container)
-            self.chat_messages_lay.insertWidget(self.chat_messages_lay.count() - 1, card)
+            row_wrap = QWidget(self.chat_container)
+            rw_lay = QHBoxLayout(row_wrap)
+            rw_lay.setContentsMargins(0, 0, 0, 0)
+            rw_lay.setSpacing(0)
+            if m.get("direction", "out") == "out":
+                rw_lay.addSpacing(24)
+                rw_lay.addWidget(card, 1)
+            else:
+                rw_lay.addWidget(card, 1)
+                rw_lay.addSpacing(24)
+            self.chat_messages_lay.insertWidget(self.chat_messages_lay.count() - 1, row_wrap)
 
         self.reply_card.setVisible(True)
         self.reply_status_lbl.clear()
@@ -1923,30 +2351,24 @@ class ExcelManagerPage(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._filters_stacked = None
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(28, 24, 28, 24)
-        lay.setSpacing(18)
+        lay.setContentsMargins(24, 10, 24, 20)
+        lay.setSpacing(14)
 
-        # Header
-        h1 = QLabel("Excel Ledger & Preview Workspace")
-        h1.setProperty("class", "heading")
-        h2 = QLabel("Real-time table view with multi-criteria filtering and styled OpenPyXL export.")
-        h2.setProperty("class", "subheading")
-        lay.addWidget(h1)
-        lay.addWidget(h2)
-
-        # Filters Card (All inputs enforced at 40px height)
+        # Responsive Filters Card
         f_card = QFrame()
         f_card.setProperty("class", "card")
+        f_card.setMinimumWidth(0)
         f_lay = QVBoxLayout(f_card)
-        f_lay.setContentsMargins(20, 16, 20, 16)
-        f_lay.setSpacing(12)
+        f_lay.setContentsMargins(16, 14, 16, 14)
+        f_lay.setSpacing(10)
 
-        f_row = QHBoxLayout()
-        f_row.setSpacing(12)
+        self.f_grid = QGridLayout()
+        self.f_grid.setSpacing(10)
 
         self.combo_status = QComboBox()
-        self.combo_status.setMinimumHeight(40)
+        self.combo_status.setMinimumWidth(0)
         self.combo_status.addItems([
             "All Statuses",
             "HR Replied",
@@ -1957,77 +2379,119 @@ class ExcelManagerPage(QWidget):
             "Unread Replies",
         ])
         self.combo_status.currentIndexChanged.connect(self._on_filter_changed)
-        f_row.addWidget(self.combo_status, 2)
 
         self.combo_prof = QComboBox()
-        self.combo_prof.setMinimumHeight(40)
+        self.combo_prof.setMinimumWidth(0)
         self.combo_prof.addItem("All Profiles", None)
         self.combo_prof.currentIndexChanged.connect(self._on_filter_changed)
-        f_row.addWidget(self.combo_prof, 2)
 
         self.combo_read = QComboBox()
-        self.combo_read.setMinimumHeight(40)
+        self.combo_read.setMinimumWidth(0)
         self.combo_read.addItems(["All Read States", "Unread Only", "Seen Only"])
         self.combo_read.currentIndexChanged.connect(self._on_filter_changed)
-        f_row.addWidget(self.combo_read, 2)
 
         self.in_search = QLineEdit()
-        self.in_search.setMinimumHeight(40)
+        self.in_search.setMinimumWidth(0)
         self._search_action = self.in_search.addAction(
             make_icon("search", ThemeManager.get_theme()["text_dim"]),
             QLineEdit.ActionPosition.LeadingPosition,
         )
         self.in_search.setPlaceholderText("Search ledger...")
         self.in_search.textChanged.connect(self._on_filter_changed)
-        f_row.addWidget(self.in_search, 3)
 
-        self.export_btn = QPushButton("  Export to Excel (.xlsx)")
+        self.export_btn = QPushButton("  Export to Excel")
         self.export_btn.setIcon(make_icon("download", ThemeManager.get_theme()["btn_text"]))
         self.export_btn.setIconSize(QSize(14, 14))
         self.export_btn.setProperty("class", "btnPrimary")
-        self.export_btn.setMinimumHeight(40)
         self.export_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.export_btn.clicked.connect(self._export_excel)
-        f_row.addWidget(self.export_btn, 2)
 
-        f_lay.addLayout(f_row)
+        f_lay.addLayout(self.f_grid)
         lay.addWidget(f_card)
 
         # Ledger Summary Bar
         sum_row = QHBoxLayout()
         theme = ThemeManager.get_theme()
         self.count_lbl = QLabel("Showing 0 entries")
-        self.count_lbl.setStyleSheet(f"font-size: 13px; font-weight: 600; color: {theme['text_sub']};")
+        self.count_lbl.setStyleSheet(f"font-size: 12.5px; font-weight: 600; color: {theme['text_sub']};")
         sum_row.addWidget(self.count_lbl)
         sum_row.addStretch()
 
         self.export_status = QLabel("")
-        self.export_status.setStyleSheet(f"font-size: 13px; font-weight: 600; color: {theme['text_sub']};")
+        self.export_status.setStyleSheet(f"font-size: 12.5px; font-weight: 600; color: {theme['text_sub']};")
         sum_row.addWidget(self.export_status)
         lay.addLayout(sum_row)
 
-        # Live Preview Table (Row height 44px for unclipped status badges)
+        # Live Preview Table (Fits cleanly inside viewport, scrolls horizontally only if very narrow)
         self.table = QTableWidget(0, 9)
+        self.table.setMinimumWidth(0)
+        self.table.setShowGrid(False)
+        self.table.setSizeAdjustPolicy(QTableWidget.SizeAdjustPolicy.AdjustIgnored)
+        self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.table.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.table.setHorizontalHeaderLabels([
             "Status", "Recipient", "HR Name", "Company", "Profile",
-            "Sent At", "Replied At", "Read State", "Latest Snippet"
+            "Sent At", "Replied At", "Read", "Latest Snippet"
         ])
-        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(0, 140)
-        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(6, QHeaderView.ResizeMode.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(7, QHeaderView.ResizeMode.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(8, QHeaderView.ResizeMode.Stretch)
+        hdr = self.table.horizontalHeader()
+        hdr.setMinimumSectionSize(60)
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+        self.table.setColumnWidth(0, 108)
+        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
+        self.table.setColumnWidth(2, 95)
+        hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
+        self.table.setColumnWidth(3, 100)
+        hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.Interactive)
+        self.table.setColumnWidth(4, 88)
+        hdr.setSectionResizeMode(5, QHeaderView.ResizeMode.Interactive)
+        self.table.setColumnWidth(5, 132)
+        hdr.setSectionResizeMode(6, QHeaderView.ResizeMode.Interactive)
+        self.table.setColumnWidth(6, 132)
+        hdr.setSectionResizeMode(7, QHeaderView.ResizeMode.Fixed)
+        self.table.setColumnWidth(7, 68)
+        hdr.setSectionResizeMode(8, QHeaderView.ResizeMode.Stretch)
         self.table.verticalHeader().setDefaultSectionSize(44)
         self.table.verticalHeader().setVisible(False)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.itemDoubleClicked.connect(self._on_row_double_clicked)
         lay.addWidget(self.table, 1)
+
+        QTimer.singleShot(0, self._update_excel_filter_layout)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._update_excel_filter_layout()
+
+    def _update_excel_filter_layout(self):
+        stacked = self.width() < 920
+        if stacked == self._filters_stacked:
+            return
+        self._filters_stacked = stacked
+        while self.f_grid.count():
+            self.f_grid.takeAt(0)
+        if stacked:
+            self.f_grid.addWidget(self.combo_status, 0, 0)
+            self.f_grid.addWidget(self.combo_prof, 0, 1)
+            self.f_grid.addWidget(self.combo_read, 0, 2)
+            self.f_grid.addWidget(self.in_search, 1, 0, 1, 2)
+            self.f_grid.addWidget(self.export_btn, 1, 2)
+            for col in range(3):
+                self.f_grid.setColumnStretch(col, 1)
+            self.f_grid.setColumnStretch(3, 0)
+            self.f_grid.setColumnStretch(4, 0)
+        else:
+            self.f_grid.addWidget(self.combo_status, 0, 0)
+            self.f_grid.addWidget(self.combo_prof, 0, 1)
+            self.f_grid.addWidget(self.combo_read, 0, 2)
+            self.f_grid.addWidget(self.in_search, 0, 3)
+            self.f_grid.addWidget(self.export_btn, 0, 4)
+            self.f_grid.setColumnStretch(0, 2)
+            self.f_grid.setColumnStretch(1, 2)
+            self.f_grid.setColumnStretch(2, 2)
+            self.f_grid.setColumnStretch(3, 3)
+            self.f_grid.setColumnStretch(4, 0)
 
     def refresh_theme(self):
         theme = ThemeManager.get_theme()
@@ -2165,6 +2629,151 @@ def format_app_password(clean: str) -> str:
     return stripped
 
 
+class AppPasswordGuideDialog(QDialog):
+    """Readable step-by-step Google App Password guide adapted to Light & Dark modes."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("How to get a Google App Password")
+        self.setMinimumWidth(540)
+        self.setModal(True)
+
+        theme = ThemeManager.get_theme()
+        self.setStyleSheet(
+            f"QDialog{{background: {theme['bg']}; color: {theme['text']};}}"
+        )
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(24, 22, 24, 22)
+        root.setSpacing(14)
+
+        # Header
+        hdr_row = QHBoxLayout()
+        hdr_row.setSpacing(10)
+        ico_lbl = QLabel(self)
+        ico_lbl.setPixmap(make_pixmap("lock", theme["accent"], 22))
+        ico_lbl.setStyleSheet("background: transparent; border: none;")
+        hdr_row.addWidget(ico_lbl)
+
+        title_col = QVBoxLayout()
+        title_col.setSpacing(2)
+        title_lbl = QLabel("How to Get a Google App Password", self)
+        title_lbl.setStyleSheet(
+            f"font-size: 17px; font-weight: 700; color: {theme['text']}; background: transparent;"
+        )
+        sub_lbl = QLabel("Required by Gmail for desktop apps instead of your regular password.", self)
+        sub_lbl.setStyleSheet(
+            f"font-size: 12.5px; color: {theme['text_dim']}; background: transparent;"
+        )
+        title_col.addWidget(title_lbl)
+        title_col.addWidget(sub_lbl)
+        hdr_row.addLayout(title_col, 1)
+        root.addLayout(hdr_row)
+
+        # Steps Card
+        steps_card = QFrame(self)
+        steps_card.setStyleSheet(
+            f"QFrame{{background: {theme['bg_card']}; border: 1px solid {theme['border']}; border-radius: 14px;}}"
+        )
+        s_lay = QVBoxLayout(steps_card)
+        s_lay.setContentsMargins(18, 16, 18, 16)
+        s_lay.setSpacing(12)
+
+        steps = [
+            ("1", "Turn on 2-Step Verification",
+             "Open Google Account Security and enable 2-Step Verification (App Passwords only appear once 2FA is active)."),
+            ("2", "Open Google App Passwords",
+             "Go to myaccount.google.com/apppasswords and sign in with the Gmail address you want to connect."),
+            ("3", "Create an App Name",
+             "Type \"JobMailer Studio\" as the app name and click Create."),
+            ("4", "Copy the 16-Character Code",
+             "Google generates a 16-letter code (for example: abcd efgh ijkl mnop). Copy the whole code."),
+            ("5", "Paste in JobMailer Settings",
+             "Paste it into the Google App Password box — spaces or hyphens are removed automatically."),
+        ]
+        for num, heading, desc in steps:
+            row = QHBoxLayout()
+            row.setSpacing(12)
+            badge = QLabel(num, steps_card)
+            badge.setFixedSize(24, 24)
+            badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            badge.setStyleSheet(
+                f"background: {theme['accent']}; color: {theme['btn_text']}; "
+                "border-radius: 12px; font-size: 12px; font-weight: 700; border: none;"
+            )
+            row.addWidget(badge, 0, Qt.AlignmentFlag.AlignTop)
+
+            txt_col = QVBoxLayout()
+            txt_col.setSpacing(2)
+            h_lbl = QLabel(heading, steps_card)
+            h_lbl.setStyleSheet(
+                f"font-size: 13.5px; font-weight: 700; color: {theme['text']}; background: transparent; border: none;"
+            )
+            d_lbl = QLabel(desc, steps_card)
+            d_lbl.setWordWrap(True)
+            d_lbl.setStyleSheet(
+                f"font-size: 12.5px; color: {theme['text_sub']}; background: transparent; border: none;"
+            )
+            txt_col.addWidget(h_lbl)
+            txt_col.addWidget(d_lbl)
+            row.addLayout(txt_col, 1)
+            s_lay.addLayout(row)
+
+        root.addWidget(steps_card)
+
+        # Important Note Banner
+        note = QFrame(self)
+        note.setStyleSheet(
+            f"QFrame{{background: {theme['status_warn_bg']}; border: 1px solid {theme['status_warn_bd']}; border-radius: 10px;}}"
+        )
+        n_lay = QHBoxLayout(note)
+        n_lay.setContentsMargins(14, 10, 14, 10)
+        n_lbl = QLabel(
+            "Important: Never enter your normal Gmail login password here — Gmail blocks standard passwords for SMTP/IMAP.",
+            note,
+        )
+        n_lbl.setWordWrap(True)
+        n_lbl.setStyleSheet(
+            f"color: {theme['status_warn_fg']}; font-size: 12.5px; font-weight: 600; background: transparent; border: none;"
+        )
+        n_lay.addWidget(n_lbl)
+        root.addWidget(note)
+
+        # Action Buttons
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(10)
+
+        sec_btn = QPushButton("  Open 2-Step Verification", self)
+        sec_btn.setIcon(make_icon("shield", theme["text"]))
+        sec_btn.setIconSize(QSize(14, 14))
+        sec_btn.setProperty("class", "btnSecondary")
+        sec_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        sec_btn.clicked.connect(
+            lambda: QDesktopServices.openUrl(QUrl("https://myaccount.google.com/security"))
+        )
+        btn_row.addWidget(sec_btn)
+
+        app_pw_btn = QPushButton("  Open Google App Passwords", self)
+        app_pw_btn.setIcon(make_icon("lock", theme["btn_text"]))
+        app_pw_btn.setIconSize(QSize(14, 14))
+        app_pw_btn.setProperty("class", "btnPrimary")
+        app_pw_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        app_pw_btn.clicked.connect(
+            lambda: QDesktopServices.openUrl(QUrl("https://myaccount.google.com/apppasswords"))
+        )
+        btn_row.addWidget(app_pw_btn)
+
+        btn_row.addStretch()
+
+        close_btn = QPushButton("Close", self)
+        close_btn.setProperty("class", "btnSecondary")
+        close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        close_btn.clicked.connect(self.accept)
+        btn_row.addWidget(close_btn)
+
+        root.addLayout(btn_row)
+
+
 class SettingsPage(QWidget):
     credentials_saved        = Signal(str, str, str)
     theme_changed            = Signal(str)
@@ -2176,6 +2785,7 @@ class SettingsPage(QWidget):
         super().__init__(parent)
         self._devices_list: list[dict] = []
         self._pending_manifest = None
+        self._is_stacked = False
 
         outer_lay = QVBoxLayout(self)
         outer_lay.setContentsMargins(0, 0, 0, 0)
@@ -2184,30 +2794,33 @@ class SettingsPage(QWidget):
         self.scroll_area = QScrollArea()
         self.scroll_area.setWidgetResizable(True)
         self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.scroll_area.setStyleSheet("QScrollArea{background: transparent; border: none;}")
         outer_lay.addWidget(self.scroll_area)
 
         content = QWidget()
         self.scroll_area.setWidget(content)
         lay = QVBoxLayout(content)
-        lay.setContentsMargins(28, 24, 28, 24)
-        lay.setSpacing(20)
+        lay.setContentsMargins(28, 12, 28, 24)
+        lay.setSpacing(18)
 
-        # Header
-        h1 = QLabel("Settings & Account Configuration")
-        h1.setProperty("class", "heading")
-        h2 = QLabel("Connect your Gmail account, choose an eye-comfort theme, and monitor active login devices.")
-        h2.setProperty("class", "subheading")
-        lay.addWidget(h1)
-        lay.addWidget(h2)
+        # Responsive Top 2-Column Row: Left = Gmail Account, Right = Preferences + Login Devices
+        self.top_cols = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self.top_cols.setContentsMargins(0, 0, 0, 0)
+        self.top_cols.setSpacing(18)
 
+        # ── Left Card: Gmail Account ──
         card = QFrame()
         card.setProperty("class", "card")
+        card.setMinimumWidth(0)
         c_lay = QVBoxLayout(card)
-        c_lay.setContentsMargins(24, 20, 24, 20)
-        c_lay.setSpacing(14)
+        c_lay.setContentsMargins(22, 20, 22, 20)
+        c_lay.setSpacing(12)
 
-        # Gmail Email
+        g_hdr = QLabel("GMAIL ACCOUNT")
+        g_hdr.setProperty("class", "sectionHeader")
+        c_lay.addWidget(g_hdr)
+
         l_em = QLabel("Gmail Email Address")
         l_em.setProperty("class", "fieldLabel")
         c_lay.addWidget(l_em)
@@ -2256,42 +2869,31 @@ class SettingsPage(QWidget):
         self.pw_hint_lbl.setWordWrap(True)
         c_lay.addWidget(self.pw_hint_lbl)
 
-        # Collapsible Step-by-Step Google App Password Guide
+        # Inline expandable guide box (kept in sync with dialog so both ways work seamlessly)
         self.pw_guide_box = QFrame()
         self.pw_guide_box.setObjectName("pwGuideBox")
         self.pw_guide_box.setVisible(False)
         gb_lay = QVBoxLayout(self.pw_guide_box)
-        gb_lay.setContentsMargins(16, 14, 16, 14)
-        gb_lay.setSpacing(8)
-
-        gb_title = QLabel("Step-by-Step: Generate Your 16-Character Google App Password")
-        gb_title.setProperty("class", "fieldLabel")
-        gb_lay.addWidget(gb_title)
-
+        gb_lay.setContentsMargins(14, 12, 14, 12)
+        gb_lay.setSpacing(6)
+        self.pw_guide_title = QLabel("Step-by-Step: Generate Your 16-Character Google App Password")
         self.pw_guide_text = QLabel(
-            "1. Open your Google Account Security page and turn ON 2-Step Verification (required by Google).\n"
-            "2. Visit Google App Passwords (myaccount.google.com/apppasswords) and sign in.\n"
-            "3. Enter an app name such as \"JobMailer Studio\" and click Create.\n"
-            "4. Google shows a 16-letter code (e.g. abcd efgh ijkl mnop).\n"
-            "5. Copy and paste it above in any spacing format — JobMailer strips spaces/dashes automatically.\n"
-            "Note: Use this App Password, NOT your regular Gmail login password."
+            "1. Turn ON 2-Step Verification in Google Account Security.\n"
+            "2. Open myaccount.google.com/apppasswords and sign in.\n"
+            "3. Name the app \"JobMailer Studio\" and click Create.\n"
+            "4. Copy the 16-letter code and paste it above."
         )
-        self.pw_guide_text.setProperty("class", "subheading")
         self.pw_guide_text.setWordWrap(True)
-        gb_lay.addWidget(self.pw_guide_text)
-
-        gb_btn_row = QHBoxLayout()
         self.open_google_pw_btn = QPushButton("  Open Google App Passwords")
         self.open_google_pw_btn.setIcon(make_icon("lock", ThemeManager.get_theme()["text"]))
         self.open_google_pw_btn.setIconSize(QSize(13, 13))
         self.open_google_pw_btn.setProperty("class", "btnSecondary btnCompact")
-        self.open_google_pw_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.open_google_pw_btn.clicked.connect(
             lambda: QDesktopServices.openUrl(QUrl("https://myaccount.google.com/apppasswords"))
         )
-        gb_btn_row.addWidget(self.open_google_pw_btn)
-        gb_btn_row.addStretch()
-        gb_lay.addLayout(gb_btn_row)
+        gb_lay.addWidget(self.pw_guide_title)
+        gb_lay.addWidget(self.pw_guide_text)
+        gb_lay.addWidget(self.open_google_pw_btn, 0, Qt.AlignmentFlag.AlignLeft)
         c_lay.addWidget(self.pw_guide_box)
 
         # Sender Display Name
@@ -2300,45 +2902,12 @@ class SettingsPage(QWidget):
         c_lay.addWidget(l_nm)
         self.in_name = QLineEdit()
         self.in_name.setMinimumHeight(40)
-        self.in_name.setPlaceholderText("e.g. Mihir Varu")
+        self.in_name.setPlaceholderText("e.g. Your Name")
         c_lay.addWidget(self.in_name)
 
-        # Cooldown Days SpinBox
-        l_cd = QLabel("Duplicate Guard Cooldown Window (Days)")
-        l_cd.setProperty("class", "fieldLabel")
-        c_lay.addWidget(l_cd)
-        self.spin_cooldown = QSpinBox()
-        self.spin_cooldown.setMinimumHeight(40)
-        self.spin_cooldown.setRange(1, 90)
-        self.spin_cooldown.setValue(15)
-        c_lay.addWidget(self.spin_cooldown)
+        c_lay.addStretch()
 
-        # Appearance Theme Selector (2 Themes × Light & Dark Modes)
-        l_th = QLabel("Appearance Theme & Mode")
-        l_th.setProperty("class", "fieldLabel")
-        c_lay.addWidget(l_th)
-
-        th_row = QHBoxLayout()
-        th_row.setSpacing(10)
-
-        self.combo_theme_family = QComboBox()
-        self.combo_theme_family.setMinimumHeight(40)
-        self.combo_theme_family.addItem("Lavender Dusk", "lavender")
-        self.combo_theme_family.addItem("Ocean Breeze", "ocean")
-        self.combo_theme_family.currentIndexChanged.connect(self._on_theme_selected)
-        th_row.addWidget(self.combo_theme_family, 1)
-
-        self.combo_theme_mode = QComboBox()
-        self.combo_theme_mode.setMinimumHeight(40)
-        self.combo_theme_mode.addItem("Light Mode", "light")
-        self.combo_theme_mode.addItem("Dark Mode", "dark")
-        self.combo_theme_mode.currentIndexChanged.connect(self._on_theme_selected)
-        th_row.addWidget(self.combo_theme_mode, 1)
-
-        c_lay.addLayout(th_row)
-
-        # Action Button & Status (Uniform 40px height)
-        c_lay.addSpacing(6)
+        # Action Button & Status
         btn_row = QHBoxLayout()
         self.save_btn = QPushButton("  Save && Connect Live")
         self.save_btn.setIcon(make_icon("save", ThemeManager.get_theme()["btn_text"]))
@@ -2356,13 +2925,64 @@ class SettingsPage(QWidget):
         btn_row.addWidget(self.status_lbl)
         c_lay.addLayout(btn_row)
 
-        lay.addWidget(card)
+        self.top_cols.addWidget(card, 1)
 
-        # ── Connected Login Devices (Security Check for Same Gmail Account) ──
+        # ── Right Column: Preferences + Login Devices ──
+        right_col = QVBoxLayout()
+        right_col.setSpacing(18)
+
+        pref_card = QFrame()
+        pref_card.setProperty("class", "card")
+        pref_card.setMinimumWidth(0)
+        pf_lay = QVBoxLayout(pref_card)
+        pf_lay.setContentsMargins(22, 20, 22, 20)
+        pf_lay.setSpacing(12)
+
+        p_hdr = QLabel("PREFERENCES")
+        p_hdr.setProperty("class", "sectionHeader")
+        pf_lay.addWidget(p_hdr)
+
+        # Appearance Theme Selector (2 Themes × Light & Dark Modes)
+        l_th = QLabel("Appearance Theme & Mode")
+        l_th.setProperty("class", "fieldLabel")
+        pf_lay.addWidget(l_th)
+
+        th_row = QHBoxLayout()
+        th_row.setSpacing(10)
+
+        self.combo_theme_family = QComboBox()
+        self.combo_theme_family.setMinimumHeight(40)
+        self.combo_theme_family.addItem("Lavender Dusk", "lavender")
+        self.combo_theme_family.addItem("Ocean Breeze", "ocean")
+        self.combo_theme_family.currentIndexChanged.connect(self._on_theme_selected)
+        th_row.addWidget(self.combo_theme_family, 1)
+
+        self.combo_theme_mode = QComboBox()
+        self.combo_theme_mode.setMinimumHeight(40)
+        self.combo_theme_mode.addItem("Light Mode", "light")
+        self.combo_theme_mode.addItem("Dark Mode", "dark")
+        self.combo_theme_mode.currentIndexChanged.connect(self._on_theme_selected)
+        th_row.addWidget(self.combo_theme_mode, 1)
+        pf_lay.addLayout(th_row)
+
+        # Cooldown Days SpinBox
+        l_cd = QLabel("Duplicate Guard Cooldown Window (Days)")
+        l_cd.setProperty("class", "fieldLabel")
+        pf_lay.addWidget(l_cd)
+        self.spin_cooldown = QSpinBox()
+        self.spin_cooldown.setMinimumHeight(40)
+        self.spin_cooldown.setRange(1, 90)
+        self.spin_cooldown.setValue(15)
+        pf_lay.addWidget(self.spin_cooldown)
+
+        right_col.addWidget(pref_card)
+
+        # Connected Login Devices Card
         dev_card = QFrame()
         dev_card.setProperty("class", "card")
+        dev_card.setMinimumWidth(0)
         d_lay = QVBoxLayout(dev_card)
-        d_lay.setContentsMargins(24, 20, 24, 20)
+        d_lay.setContentsMargins(22, 20, 22, 20)
         d_lay.setSpacing(12)
 
         d_head = QHBoxLayout()
@@ -2394,14 +3014,17 @@ class SettingsPage(QWidget):
         self.devices_container.setSpacing(8)
         d_lay.addLayout(self.devices_container)
 
-        lay.addWidget(dev_card)
+        right_col.addWidget(dev_card, 1)
+        self.top_cols.addLayout(right_col, 1)
+        lay.addLayout(self.top_cols)
 
-        # ── Software Updates ──
+        # ── Software Updates Card ──
         upd_card = QFrame()
         upd_card.setProperty("class", "card")
+        upd_card.setMinimumWidth(0)
         u_lay = QVBoxLayout(upd_card)
-        u_lay.setContentsMargins(24, 20, 24, 20)
-        u_lay.setSpacing(10)
+        u_lay.setContentsMargins(22, 20, 22, 20)
+        u_lay.setSpacing(12)
 
         u_head = QHBoxLayout()
         ut = QLabel("SOFTWARE UPDATES")
@@ -2412,12 +3035,54 @@ class SettingsPage(QWidget):
         self.check_updates_btn.setIcon(make_icon("refresh", ThemeManager.get_theme()["text"]))
         self.check_updates_btn.setIconSize(QSize(14, 14))
         self.check_updates_btn.setProperty("class", "btnSecondary btnCompact")
+        self.check_updates_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.check_updates_btn.clicked.connect(self._on_check_updates_clicked)
         u_head.addWidget(self.check_updates_btn)
         u_lay.addLayout(u_head)
 
+        # Structured real metadata grid
+        self.upd_info_frame = QFrame()
+        info_grid = QGridLayout(self.upd_info_frame)
+        info_grid.setContentsMargins(16, 14, 16, 14)
+        info_grid.setHorizontalSpacing(20)
+        info_grid.setVerticalSpacing(8)
+
+        self._upd_key_labels: list[QLabel] = []
+        meta_rows = [
+            ("Current Version",   "upd_cur_ver",    f"v{_APP_VERSION_FOR_DISPLAY}"),
+            ("Latest Version",    "upd_latest_ver", "Checking…"),
+            ("Last Updated Date", "upd_last_date",  "Checking…"),
+            ("Update Status",     "upd_status_val", "Checking update source…"),
+        ]
+        for r_idx, (k_text, attr_name, initial_val) in enumerate(meta_rows):
+            k_lbl = QLabel(k_text, self.upd_info_frame)
+            k_lbl.setProperty("class", "dimText")
+            self._upd_key_labels.append(k_lbl)
+            v_lbl = QLabel(initial_val, self.upd_info_frame)
+            v_lbl.setProperty("class", "fieldLabel")
+            v_lbl.setWordWrap(True)
+            setattr(self, attr_name, v_lbl)
+            info_grid.addWidget(k_lbl, r_idx, 0, Qt.AlignmentFlag.AlignTop)
+            info_grid.addWidget(v_lbl, r_idx, 1, Qt.AlignmentFlag.AlignTop)
+
+        k_notes = QLabel("Release Notes", self.upd_info_frame)
+        k_notes.setProperty("class", "dimText")
+        self._upd_key_labels.append(k_notes)
+
+        local_notes = str(read_local_manifest().get("notes", "") or "").strip()
+        self.upd_notes_lbl = QLabel(
+            local_notes if local_notes else "Not available",
+            self.upd_info_frame,
+        )
+        self.upd_notes_lbl.setProperty("class", "subheading")
+        self.upd_notes_lbl.setWordWrap(True)
+        info_grid.addWidget(k_notes, 4, 0, Qt.AlignmentFlag.AlignTop)
+        info_grid.addWidget(self.upd_notes_lbl, 4, 1, Qt.AlignmentFlag.AlignTop)
+        info_grid.setColumnStretch(1, 1)
+        u_lay.addWidget(self.upd_info_frame)
+
         self.update_status_lbl = QLabel(f"You're running version {_APP_VERSION_FOR_DISPLAY}.")
-        self.update_status_lbl.setProperty("class", "fieldLabel")
+        self.update_status_lbl.setProperty("class", "dimText")
         self.update_status_lbl.setWordWrap(True)
         u_lay.addWidget(self.update_status_lbl)
 
@@ -2436,17 +3101,45 @@ class SettingsPage(QWidget):
         lay.addWidget(upd_card)
         lay.addStretch()
         self._apply_guide_box_style()
+        QTimer.singleShot(0, self._update_responsive_layout)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._update_responsive_layout()
+
+    def _update_responsive_layout(self):
+        should_stack = self.width() < 960
+        if should_stack != self._is_stacked:
+            self._is_stacked = should_stack
+            self.top_cols.setDirection(
+                QBoxLayout.Direction.TopToBottom if should_stack else QBoxLayout.Direction.LeftToRight
+            )
 
     def _toggle_pw_guide(self):
-        vis = not self.pw_guide_box.isVisible()
-        self.pw_guide_box.setVisible(vis)
-        self.pw_guide_toggle.setText("  Hide App Password Guide" if vis else "  How to get Google App Password")
+        dlg = AppPasswordGuideDialog(self)
+        dlg.exec()
 
     def _apply_guide_box_style(self):
         theme = ThemeManager.get_theme()
         self.pw_guide_box.setStyleSheet(
             f"QFrame#pwGuideBox{{background: {theme['bg_subcard']}; "
-            f"border: 1px solid {theme['border']}; border-left: 3.5px solid {theme['accent']}; border-radius: 8px;}}"
+            f"border: 1px solid {theme['border']}; border-left: 3.5px solid {theme['accent']}; border-radius: 10px;}}"
+        )
+        self.pw_guide_title.setStyleSheet(
+            f"font-size: 13px; font-weight: 700; color: {theme['text']}; background: transparent; border: none;"
+        )
+        self.pw_guide_text.setStyleSheet(
+            f"font-size: 12.5px; color: {theme['text_sub']}; background: transparent; border: none;"
+        )
+        self.upd_info_frame.setStyleSheet(
+            f"QFrame{{background: {theme['bg_subcard']}; border: 1px solid {theme['border']}; border-radius: 12px;}}"
+        )
+        for lbl in self._upd_key_labels:
+            lbl.setStyleSheet(f"font-size: 12.5px; font-weight: 600; color: {theme['text_dim']}; background: transparent; border: none;")
+        for lbl in (self.upd_cur_ver, self.upd_latest_ver, self.upd_last_date, self.upd_status_val):
+            lbl.setStyleSheet(f"font-size: 13px; font-weight: 600; color: {theme['text']}; background: transparent; border: none;")
+        self.upd_notes_lbl.setStyleSheet(
+            f"font-size: 12.5px; color: {theme['text_sub']}; background: transparent; border: none;"
         )
 
     def _on_pw_text_changed(self, raw: str):
@@ -2527,6 +3220,7 @@ class SettingsPage(QWidget):
             if dev.get("is_current"):
                 label_txt += "  (This PC)"
             name_lbl = QLabel(label_txt, row_card)
+            name_lbl.setWordWrap(True)
             name_lbl.setStyleSheet(f"border: none; background: transparent; font-size: 13px; font-weight: 600; color: {theme['text']};")
             info_col.addWidget(name_lbl)
 
@@ -2539,6 +3233,7 @@ class SettingsPage(QWidget):
                 loc_parts.append(f"IP: {ip}")
             if loc_parts:
                 loc_lbl = QLabel("  •  ".join(loc_parts), row_card)
+                loc_lbl.setWordWrap(True)
                 loc_lbl.setStyleSheet(f"border: none; background: transparent; font-size: 12px; color: {theme['text_sub']};")
                 info_col.addWidget(loc_lbl)
 
@@ -2548,6 +3243,7 @@ class SettingsPage(QWidget):
             if last_seen:
                 meta = f"{meta}  •  Last active: {last_seen[:19].replace('T', ' ')} UTC" if meta else f"Last active: {last_seen[:19].replace('T', ' ')} UTC"
             meta_lbl = QLabel(meta, row_card)
+            meta_lbl.setWordWrap(True)
             meta_lbl.setStyleSheet(f"border: none; background: transparent; font-size: 11.5px; color: {theme['text_dim']};")
             info_col.addWidget(meta_lbl)
             r_lay.addLayout(info_col, 1)
@@ -2572,9 +3268,39 @@ class SettingsPage(QWidget):
             self.status_lbl.setStyleSheet(f"font-size: 13px; font-weight: 600; color: {theme['danger']};")
 
     def _on_check_updates_clicked(self):
+        self.upd_status_val.setText("Checking for updates…")
         self.update_status_lbl.setText("Checking for updates…")
         self.install_update_btn.setVisible(False)
         self.check_updates_requested.emit()
+
+    def on_manifest_checked(self, info: dict):
+        theme = ThemeManager.get_theme()
+        cur_ver = info.get("current_version") or _APP_VERSION_FOR_DISPLAY
+        latest_ver = info.get("latest_version")
+        last_updated = info.get("last_updated")
+        notes = info.get("notes")
+        notes_is_local = bool(info.get("notes_is_local"))
+        status_text = info.get("status_text") or "Status unavailable"
+        reachable = bool(info.get("source_reachable"))
+        avail = bool(info.get("update_available"))
+
+        self.upd_cur_ver.setText(f"v{cur_ver}")
+        self.upd_latest_ver.setText(
+            f"v{latest_ver}" if latest_ver else "Not available (update source unreachable)"
+        )
+        self.upd_last_date.setText(
+            last_updated if last_updated else "Not available (not provided by update source)"
+        )
+        self.upd_status_val.setText(status_text)
+        status_color = theme["success"] if (reachable and not avail) else (theme["accent"] if avail else theme["warning"])
+        self.upd_status_val.setStyleSheet(
+            f"font-size: 13px; font-weight: 700; color: {status_color}; background: transparent; border: none;"
+        )
+        if notes:
+            prefix = "Local build notes: " if notes_is_local else ""
+            self.upd_notes_lbl.setText(f"{prefix}{notes}")
+        else:
+            self.upd_notes_lbl.setText("Not available")
 
     def on_update_available(self, manifest: dict):
         self._pending_manifest = manifest
@@ -2783,23 +3509,15 @@ class UserGuidePage(QWidget):
         self.scroll_area = QScrollArea()
         self.scroll_area.setWidgetResizable(True)
         self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.scroll_area.setStyleSheet("QScrollArea{background: transparent; border: none;}")
         outer_lay.addWidget(self.scroll_area)
 
         content = QWidget()
         self.scroll_area.setWidget(content)
         lay = QVBoxLayout(content)
-        lay.setContentsMargins(28, 24, 28, 28)
-        lay.setSpacing(20)
-
-        # Header
-        h1 = QLabel("Quick Start & Visual Guide")
-        h1.setProperty("class", "heading")
-        h2 = QLabel("Follow the 5-step visual workflow below — click any card button to jump straight to that screen.")
-        h2.setProperty("class", "subheading")
-        h2.setWordWrap(True)
-        lay.addWidget(h1)
-        lay.addWidget(h2)
+        lay.setContentsMargins(28, 12, 28, 28)
+        lay.setSpacing(18)
 
         # ── 1. 5-Step Visual Journey Strip ──
         journey_grid = QGridLayout()

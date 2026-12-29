@@ -72,6 +72,8 @@ REM   --exclude-module keep unrelated GUI/scientific libs out of the bundle
 pyinstaller --onefile --noconsole --noupx --clean --noconfirm ^
     --name "JobMailerStudio" ^
     --icon "app_icon.ico" ^
+    --add-data "app_icon.ico;." ^
+    --add-data "manifest.json;." ^
     --version-file "version_info.txt" ^
     --hidden-import "requests" ^
     --exclude-module "tkinter" ^

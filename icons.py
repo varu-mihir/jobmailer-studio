@@ -92,6 +92,9 @@ _ICONS: dict[str, str] = {
         '<path d="M4.5 12a7.5 7.5 0 0 1 12.6-5.5M19.5 12a7.5 7.5 0 0 1-12.6 5.5" stroke-linecap="round"/>'
         '<path d="M16.3 4.8v3.2h-3.2M7.7 19.2v-3.2h3.2" stroke-linecap="round" stroke-linejoin="round"/>'
     ),
+    "menu": (
+        '<path d="M4 6.5h16M4 12h16M4 17.5h16" stroke-linecap="round"/>'
+    ),
     "plus": '<path d="M12 4.5v15M4.5 12h15" stroke-linecap="round"/>',
     "trash": (
         '<path d="M4 7h16" stroke-linecap="round"/>'

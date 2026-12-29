@@ -6,7 +6,8 @@ Themes defined from theme_C_D_colors.md:
 - Ocean Breeze:  "ocean_light"    (Light) and "ocean_dark"    (Dark)
 """
 
-from PySide6.QtGui import QColor, QPalette
+import re
+from PySide6.QtGui import QColor, QFont, QPalette
 
 
 LAVENDER_LIGHT_THEME = {
@@ -525,8 +526,23 @@ _LEGACY_MAP = {
 }
 
 
-def build_qss(c: dict) -> str:
-    return f"""
+def _scale_qss(qss: str, scale: float) -> str:
+    """Scale px values in QSS smoothly while keeping thin borders crisp."""
+    if abs(scale - 1.0) < 0.01:
+        return qss
+
+    def _repl(match: re.Match) -> str:
+        val = float(match.group(1))
+        if val <= 4.0:
+            return match.group(0)
+        scaled = max(1, round(val * scale))
+        return f"{scaled}px"
+
+    return re.sub(r"(\d+(?:\.\d+)?)px", _repl, qss)
+
+
+def build_qss(c: dict, scale: float = 0.94) -> str:
+    raw = f"""
 /* ───────── GLOBAL DEFAULTS ───────── */
 *{{
     font-family: 'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
@@ -559,22 +575,23 @@ QToolTip{{
     background: {c["bg_card"]};
     color: {c["text"]};
     border: 1px solid {c["border"]};
-    border-radius: 6px;
-    padding: 5px 8px;
+    border-radius: 8px;
+    padding: 6px 10px;
     font-size: 12px;
+    font-weight: 600;
 }}
 
 QMenu{{
     background: {c["bg_card"]};
     color: {c["text"]};
     border: 1px solid {c["border"]};
-    border-radius: 8px;
-    padding: 4px;
+    border-radius: 10px;
+    padding: 5px;
 }}
 
 QMenu::item{{
-    padding: 6px 18px;
-    border-radius: 5px;
+    padding: 7px 18px;
+    border-radius: 7px;
 }}
 
 QMenu::item:selected{{
@@ -591,13 +608,13 @@ QLabel{{
 
 QLabel[class="heading"], QLabel.heading{{
     color: {c["text"]};
-    font-size: 21px;
+    font-size: 22px;
     font-weight: 700;
     letter-spacing: 0.1px;
 }}
 
 QLabel[class="subheading"], QLabel.subheading{{
-    color: {c["text_sub"]};
+    color: {c["text_dim"]};
     font-size: 13px;
 }}
 
@@ -609,9 +626,9 @@ QLabel[class="fieldLabel"], QLabel.fieldLabel{{
 
 QLabel[class="sectionHeader"], QLabel.sectionHeader{{
     color: {c["text_sub"]};
-    font-size: 11.5px;
+    font-size: 12px;
     font-weight: 700;
-    letter-spacing: 0.8px;
+    letter-spacing: 0.6px;
     text-transform: uppercase;
 }}
 
@@ -624,7 +641,7 @@ QLabel#resumePathBox{{
     background: {c["bg_input"]};
     color: {c["text_sub"]};
     border: 1px dashed {c["border_input"]};
-    border-radius: 8px;
+    border-radius: 10px;
     padding: 8px 12px;
     font-size: 13px;
 }}
@@ -636,36 +653,58 @@ QWidget#sidebar{{
 }}
 
 QWidget#sidebarLogo{{
-    padding: 18px 20px 12px 20px;
+    padding: 0px;
 }}
 
 QLabel#sidebarTitle{{
     color: {c["text"]};
-    font-size: 18px;
+    font-size: 15.5px;
     font-weight: 700;
-    letter-spacing: 0.2px;
+    letter-spacing: 0.1px;
 }}
 
 QLabel#sidebarSub{{
     color: {c["accent"]};
-    font-size: 10px;
+    font-size: 9.5px;
     font-weight: 700;
-    letter-spacing: 1.5px;
+    letter-spacing: 1.3px;
     text-transform: uppercase;
-    margin-top: 2px;
+}}
+
+QPushButton#sidebarToggleBtn{{
+    background: transparent;
+    color: {c["text_sub"]};
+    border: 1px solid transparent;
+    border-radius: 10px;
+    min-width: 34px;
+    max-width: 34px;
+    min-height: 30px;
+    max-height: 30px;
+    padding: 0;
+}}
+
+QPushButton#sidebarToggleBtn:hover{{
+    background: {c["nav_hover_bg"]};
+    border-color: {c["border"]};
+}}
+
+QFrame#sidebarDivider{{
+    background: {c["sidebar_bd"]};
+    min-height: 1px;
+    max-height: 1px;
+    margin: 2px 14px 6px 14px;
 }}
 
 QPushButton.navBtn{{
     background: transparent;
-    color: {c["text_sub"]};
+    color: {c["text_dim"]};
     border: none;
     text-align: left;
-    padding: 10px 18px;
-    margin: 1px 8px;
-    border-radius: 8px;
+    padding: 10px 14px;
+    margin: 2px 10px;
+    border-radius: 12px;
     font-size: 13.5px;
-    font-weight: 500;
-    border-left: 3px solid transparent;
+    font-weight: 600;
 }}
 
 QPushButton.navBtn:hover{{
@@ -677,15 +716,42 @@ QPushButton.navBtn[active="true"]{{
     background: {c["nav_active_bg"]};
     color: {c["nav_active_fg"]};
     font-weight: 700;
-    border-left: 3.5px solid {c["nav_active_bd"]};
+}}
+
+QPushButton.navBtn[collapsed="true"]{{
+    text-align: center;
+    padding: 0px;
+    min-height: 40px;
+    max-height: 40px;
+    margin: 2px 12px;
+    border-radius: 12px;
+}}
+
+QPushButton#sidebarPinBtn{{
+    background: {c["nav_hover_bg"]};
+    color: {c["text_sub"]};
+    border: 1px solid {c["border"]};
+    border-radius: 12px;
+    min-height: 38px;
+    max-height: 38px;
+    margin: 4px 12px;
+    padding: 0px;
+    font-size: 11px;
+    font-weight: 700;
+}}
+
+QPushButton#sidebarPinBtn:hover{{
+    border-color: {c["accent"]};
+    background: {c["nav_active_bg"]};
+    color: {c["nav_active_fg"]};
 }}
 
 QLabel#sidebarFooter{{
     color: {c["text_dim"]};
     font-size: 10.5px;
     font-weight: 600;
-    letter-spacing: 0.6px;
-    padding: 9px 0 12px 0;
+    letter-spacing: 0.5px;
+    padding: 8px 4px 12px 4px;
 }}
 
 QLabel#sidebarFooter:hover{{
@@ -696,32 +762,32 @@ QLabel#sectionLabel{{
     color: {c["text_dim"]};
     font-size: 10px;
     font-weight: 700;
-    letter-spacing: 1.3px;
+    letter-spacing: 1.2px;
     text-transform: uppercase;
-    padding: 10px 16px 4px 16px;
+    padding: 8px 16px 4px 16px;
 }}
 
 /* ───────── PINNED CONTAINER ── Layer 4 ── */
 QFrame#pinnedFrame{{
     background-color: {c["pinned_bg"]};
-    border: 1.5px solid {c["pinned_bd"]};
-    border-radius: 12px;
-    margin: 6px 12px 12px 12px;
-    padding: 8px;
+    border: 1px solid {c["pinned_bd"]};
+    border-radius: 14px;
+    margin: 4px 10px 10px 10px;
+    padding: 6px;
 }}
 
 QFrame.pinnedItem, QFrame#pinnedCard{{
     background-color: {c["pinned_item_bg"]};
     border: 1px solid {c["pinned_item_bd"]};
-    border-left: 4px solid {c["pinned_item_acc"]};
-    border-radius: 10px;
-    padding: 10px;
-    margin-bottom: 6px;
+    border-left: 3.5px solid {c["pinned_item_acc"]};
+    border-radius: 11px;
+    padding: 9px;
+    margin-bottom: 5px;
 }}
 
 QFrame.pinnedItem:hover, QFrame#pinnedCard:hover{{
     border: 1px solid {c["pinned_item_acc"]};
-    border-left: 4px solid {c["pinned_item_acc"]};
+    border-left: 3.5px solid {c["pinned_item_acc"]};
     background-color: {c["pinned_item_hov"]};
 }}
 
@@ -732,16 +798,21 @@ QFrame.pinnedItem QLabel, QFrame#pinnedCard QLabel{{
 
 /* ───────── TOP BAR ── Layer 1B ── */
 QWidget#topBar{{
-    background: {c["bg_topbar"]};
-    border-bottom: 1px solid {c["border"]};
-    min-height: 58px;
-    max-height: 58px;
+    background: {c["bg"]};
+    border-bottom: none;
+    min-height: 66px;
+    max-height: 72px;
 }}
 
 QLabel#topBarTitle{{
     color: {c["text"]};
-    font-size: 18px;
+    font-size: 21px;
     font-weight: 700;
+}}
+
+QLabel#topBarSub{{
+    color: {c["text_dim"]};
+    font-size: 12.5px;
 }}
 
 QPushButton#toastBanner{{
@@ -750,8 +821,8 @@ QPushButton#toastBanner{{
     color: {c["success"]};
     font-weight: 600;
     font-size: 12.5px;
-    padding: 4px 10px;
-    border-radius: 8px;
+    padding: 5px 12px;
+    border-radius: 10px;
 }}
 
 QPushButton#toastBanner[hasMail="true"]{{
@@ -775,12 +846,12 @@ QPushButton#toastBanner[toastState="err"][hasMail="true"]{{
 }}
 
 QFrame#statusDot{{
-    font-size: 12.5px;
-    font-weight: 600;
-    padding: 0 14px;
-    min-height: 36px;
-    max-height: 36px;
-    border-radius: 8px;
+    font-size: 12px;
+    font-weight: 700;
+    padding: 0 12px;
+    min-height: 32px;
+    max-height: 32px;
+    border-radius: 16px;
     background: {c["bg_card"]};
     border: 1px solid {c["border"]};
     color: {c["text"]};
@@ -806,23 +877,26 @@ QFrame#statusDot[statusState="warn"]{{
 }}
 
 QPushButton#refreshBtn{{
-    background: {c["accent"]};
-    color: {c["btn_text"]};
-    border: none;
+    background: {c["nav_active_bg"]};
+    color: {c["nav_active_fg"]};
+    border: 1px solid {c["border"]};
     padding: 0 16px;
     min-height: 36px;
     max-height: 36px;
-    border-radius: 8px;
+    border-radius: 11px;
     font-size: 13px;
-    font-weight: 600;
+    font-weight: 700;
 }}
 
 QPushButton#refreshBtn:hover{{
-    background: {c["accent_hov"]};
+    background: {c["accent"]};
+    color: {c["btn_text"]};
+    border-color: {c["accent"]};
 }}
 
 QPushButton#refreshBtn:pressed{{
     background: {c["accent_press"]};
+    color: {c["btn_text"]};
 }}
 
 QPushButton#refreshBtn:disabled{{
@@ -834,12 +908,12 @@ QPushButton#refreshBtn:disabled{{
 QLineEdit, QComboBox, QSpinBox{{
     background: {c["bg_input"]};
     color: {c["text"]};
-    border: 1px solid {c["border_input"]};
-    border-radius: 8px;
-    padding: 0 12px;
-    font-size: 13.5px;
-    min-height: 38px;
-    max-height: 38px;
+    border: 1px solid {c["border"]};
+    border-radius: 10px;
+    padding: 0 11px;
+    font-size: 13px;
+    min-height: 36px;
+    max-height: 36px;
 }}
 
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus{{
@@ -855,10 +929,10 @@ QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled{{
 QTextEdit, QPlainTextEdit{{
     background: {c["bg_input"]};
     color: {c["text"]};
-    border: 1px solid {c["border_input"]};
-    border-radius: 8px;
-    padding: 10px 12px;
-    font-size: 13.5px;
+    border: 1px solid {c["border"]};
+    border-radius: 10px;
+    padding: 8px 11px;
+    font-size: 13px;
 }}
 
 QTextEdit:focus, QPlainTextEdit:focus{{
@@ -877,7 +951,7 @@ QComboBox QAbstractItemView{{
     selection-background-color: {c["accent"]};
     selection-color: {c["btn_text"]};
     padding: 4px;
-    border-radius: 6px;
+    border-radius: 8px;
 }}
 
 /* ───────── BUTTONS ── */
@@ -885,12 +959,12 @@ QPushButton.btnPrimary, QPushButton#sendFollowupBtn{{
     background-color: {c["accent"]};
     color: {c["btn_text"]};
     border: none;
-    border-radius: 8px;
-    padding: 0 18px;
-    font-size: 13px;
-    font-weight: 600;
-    min-height: 38px;
-    max-height: 38px;
+    border-radius: 10px;
+    padding: 0 16px;
+    font-size: 12.5px;
+    font-weight: 700;
+    min-height: 36px;
+    max-height: 36px;
 }}
 
 QPushButton.btnPrimary:hover, QPushButton#sendFollowupBtn:hover{{
@@ -907,15 +981,15 @@ QPushButton.btnPrimary:disabled, QPushButton#sendFollowupBtn:disabled{{
 }}
 
 QPushButton.btnSecondary{{
-    background: {c["bg_input"]};
+    background: {c["nav_active_bg"]};
     color: {c["text"]};
-    border: 1px solid {c["border_input"]};
-    border-radius: 8px;
-    padding: 0 15px;
-    font-size: 13px;
+    border: 1px solid {c["border"]};
+    border-radius: 10px;
+    padding: 0 13px;
+    font-size: 12.5px;
     font-weight: 600;
-    min-height: 38px;
-    max-height: 38px;
+    min-height: 36px;
+    max-height: 36px;
 }}
 
 QPushButton.btnSecondary:hover{{
@@ -928,12 +1002,12 @@ QPushButton.btnDanger{{
     background: transparent;
     color: {c["danger"]};
     border: 1px solid {c["danger"]};
-    border-radius: 8px;
-    padding: 0 15px;
-    font-size: 13px;
+    border-radius: 10px;
+    padding: 0 13px;
+    font-size: 12.5px;
     font-weight: 600;
-    min-height: 38px;
-    max-height: 38px;
+    min-height: 36px;
+    max-height: 36px;
 }}
 
 QPushButton.btnDanger:hover{{
@@ -942,23 +1016,24 @@ QPushButton.btnDanger:hover{{
 }}
 
 QPushButton.btnCompact{{
-    min-height: 32px;
-    max-height: 32px;
-    padding: 0 12px;
-    font-size: 12px;
+    min-height: 30px;
+    max-height: 30px;
+    padding: 0 11px;
+    border-radius: 9px;
+    font-size: 11.5px;
 }}
 
 /* ───────── FILTER PILLS ── */
 QPushButton.pillBtn{{
     background: {c["bg_card"]};
     color: {c["text_sub"]};
-    border: 1px solid {c["border_input"]};
+    border: 1px solid {c["border"]};
     border-radius: 15px;
     padding: 0 12px;
     font-size: 12.5px;
     font-weight: 600;
-    min-height: 30px;
-    max-height: 30px;
+    min-height: 31px;
+    max-height: 31px;
 }}
 
 QPushButton.pillBtn:hover{{
@@ -976,8 +1051,30 @@ QPushButton.pillBtn[active="true"]{{
 /* ───────── CARDS ── Layer 3 ── */
 QFrame.card{{
     background: {c["bg_card"]};
-    border: 1px solid {c["border"]};
-    border-radius: 12px;
+    border: 1px solid {c["border_subtle"]};
+    border-radius: 18px;
+}}
+
+QFrame.subItemCard{{
+    background: {c["bg"]};
+    border: 1px solid {c["border_subtle"]};
+    border-radius: 14px;
+}}
+
+QFrame.profileItemCard{{
+    background: {c["bg"]};
+    border: 1px solid {c["border_subtle"]};
+    border-radius: 14px;
+}}
+
+QFrame.profileItemCard:hover{{
+    background: {c["bg_card_hov"]};
+    border-color: {c["accent"]};
+}}
+
+QFrame.profileItemCard[selected="true"]{{
+    background: {c["nav_active_bg"]};
+    border: 1.5px solid {c["nav_active_bd"]};
 }}
 
 QFrame.cardHeader{{
@@ -989,8 +1086,8 @@ QFrame.cardHeader{{
 QTableWidget{{
     background: {c["table_bg"]};
     color: {c["text"]};
-    border: 1px solid {c["border"]};
-    border-radius: 8px;
+    border: 1px solid {c["border_subtle"]};
+    border-radius: 12px;
     gridline-color: {c["table_grid"]};
     font-size: 13px;
     selection-background-color: {c["table_sel"]};
@@ -999,8 +1096,8 @@ QTableWidget{{
 
 QHeaderView::section{{
     background: {c["table_header"]};
-    color: {c["text_sub"]};
-    padding: 9px 12px;
+    color: {c["text_dim"]};
+    padding: 10px 12px;
     border: none;
     border-bottom: 1px solid {c["border"]};
     font-size: 11.5px;
@@ -1037,19 +1134,19 @@ QSplitter::handle:vertical{{
 QFrame#threadFeedPane{{
     background-color: {c["bg_pane"]};
     border: 1px solid {c["feed_pane_bd"]};
-    border-radius: 12px;
+    border-radius: 16px;
 }}
 
 QFrame#threadChatPane{{
     background-color: {c["bg_chat_pane"]};
     border: 1px solid {c["chat_pane_bd"]};
-    border-radius: 12px;
+    border-radius: 16px;
 }}
 
 QFrame#threadChatHeader, QFrame#threadReplyCard{{
     background-color: {c["bg_subcard"]};
     border: 1px solid {c["border"]};
-    border-radius: 10px;
+    border-radius: 14px;
 }}
 
 QLabel#threadTitleHeader{{
@@ -1064,7 +1161,7 @@ QLabel#threadTitleHeader{{
 QFrame.threadItem, QFrame#threadItem{{
     background-color: {c["thread_card_bg"]};
     border: 1px solid {c["thread_card_bd"]};
-    border-radius: 10px;
+    border-radius: 12px;
     padding: 12px 14px;
     margin-bottom: 4px;
 }}
@@ -1124,7 +1221,7 @@ QLabel#threadDate{{
 
 /* ───────── CHAT MESSAGE CARDS (COLOR-MATCHED CONTAINERS) ── */
 QFrame.msgCard, QFrame#msgCardOut, QFrame#msgCardIn, QFrame#msgCardBounce{{
-    border-radius: 12px;
+    border-radius: 15px;
     margin-bottom: 8px;
 }}
 
@@ -1370,6 +1467,7 @@ QCheckBox::indicator:checked{{
     border: 1.5px solid {c["accent_press"]};
 }}
 """
+    return _scale_qss(raw, scale)
 
 
 def _build_palette(c: dict) -> QPalette:
@@ -1389,6 +1487,16 @@ def _build_palette(c: dict) -> QPalette:
 
 class ThemeManager:
     _current_theme = "ocean_light"
+    _zoom_scale = 0.94
+
+    @classmethod
+    def get_zoom(cls) -> float:
+        return cls._zoom_scale
+
+    @classmethod
+    def set_zoom(cls, app, scale: float):
+        cls._zoom_scale = max(0.75, min(1.35, round(float(scale), 2)))
+        cls.apply_theme(app, cls._current_theme)
 
     @classmethod
     def normalize_theme_name(cls, name: str | None) -> str:
@@ -1417,8 +1525,11 @@ class ThemeManager:
         cls._current_theme = key
         theme = THEMES.get(key, OCEAN_LIGHT_THEME)
         if app is not None:
+            font = QFont("Segoe UI", max(8, round(10 * cls._zoom_scale)))
+            font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
+            app.setFont(font)
             app.setPalette(_build_palette(theme))
-            app.setStyleSheet(build_qss(theme))
+            app.setStyleSheet(build_qss(theme, cls._zoom_scale))
 
 
 def get_theme(name: str = "ocean_light") -> dict:
