@@ -358,7 +358,7 @@ jobmailer-studio/
 <br />
 
 <a href="https://github.com/varu-mihir">
-  <img src="assets/Mv_avatar.gif" alt="M_v" width="60" />
+  <img src="assets/Mv_logo.svg" alt="M_v Logo" width="64" />
 </a>
 
 <br /><br />
