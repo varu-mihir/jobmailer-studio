@@ -124,14 +124,23 @@ class StatusBadgeWidget(QWidget):
         lay.addWidget(self.lbl)
 
     def set_kind(self, kind: str, text: str = ""):
+        self._kind = (kind or "sent").lower()
         if text:
             self.lbl.setText(text)
-        kind_l = (kind or "sent").lower()
+        kind_l = self._kind
         theme = ThemeManager.get_theme()
-        if kind_l in ("replied", "reply"):
+        if kind_l == "replied_back":
+            bg = theme["badge_in_bg"]
+            fg = theme["badge_in_fg"]
+            bd = theme["success"]
+        elif kind_l in ("replied", "reply"):
             bg = theme["badge_rep_bg"]
             fg = theme["badge_rep_fg"]
             bd = theme["badge_rep_bd"]
+        elif kind_l in ("followup", "you_replied"):
+            bg = theme["badge_out_bg"]
+            fg = theme["badge_out_fg"]
+            bd = theme["badge_out_bd"]
         elif kind_l in ("bounced", "bounce", "failed"):
             bg = theme["badge_bnc_bg"]
             fg = theme["badge_bnc_fg"]
@@ -308,14 +317,8 @@ class DashboardPage(QWidget):
             it_c = QTableWidgetItem(contact_str)
             it_c.setData(Qt.ItemDataRole.UserRole, m["id"])
 
-            st = m.get("status", "Sent")
+            kind, badge_text = db.get_thread_tag(m)
             replied = bool(m.get("replied", 0))
-            if st == "Bounced":
-                badge_text, kind = "Bounced", "bounced"
-            elif replied or st == "Replied":
-                badge_text, kind = "Replied", "replied"
-            else:
-                badge_text, kind = "Sent", "sent"
 
             badge_widget = StatusBadgeWidget(kind=kind, text=badge_text)
             it_dt = QTableWidgetItem(m.get("reply_at") if replied else m.get("sent_at", ""))
@@ -1412,8 +1415,9 @@ class ThreadFeedItem(QFrame):
         snip_lbl.setObjectName("threadSnippet")
         lay.addWidget(snip_lbl)
 
-        # Line 3: Timestamp & Status badge
+        # Line 3: Timestamp, Pin Star & Conversation Turn Tag
         bot_h = QHBoxLayout()
+        bot_h.setSpacing(6)
         ts = mail_data.get("reply_at") if replied else mail_data.get("sent_at", "")
         dt_lbl = QLabel(ts[:16] if ts else "", self)
         dt_lbl.setObjectName("threadDate")
@@ -1425,6 +1429,26 @@ class ThreadFeedItem(QFrame):
             pin_lbl.setPixmap(make_pixmap("star", theme["accent"], 12))
             pin_lbl.setStyleSheet("border: none; background: transparent;")
             bot_h.addWidget(pin_lbl)
+
+        tag_kind, tag_text = db.get_thread_tag(mail_data)
+        if tag_kind == "replied_back":
+            t_bg, t_fg, t_bd = theme["badge_in_bg"], theme["badge_in_fg"], theme["success"]
+        elif tag_kind == "replied":
+            t_bg, t_fg, t_bd = theme["badge_rep_bg"], theme["badge_rep_fg"], theme["badge_rep_bd"]
+        elif tag_kind == "followup":
+            t_bg, t_fg, t_bd = theme["badge_out_bg"], theme["badge_out_fg"], theme["badge_out_bd"]
+        elif tag_kind == "bounced":
+            t_bg, t_fg, t_bd = theme["badge_bnc_bg"], theme["badge_bnc_fg"], theme["badge_bnc_bd"]
+        else:
+            t_bg, t_fg, t_bd = theme["badge_sent_bg"], theme["badge_sent_fg"], theme["badge_sent_bd"]
+
+        tag_pill = QLabel(tag_text, self)
+        tag_pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        tag_pill.setStyleSheet(
+            f"background: {t_bg}; color: {t_fg}; border: 1px solid {t_bd}; "
+            "border-radius: 9px; padding: 1px 8px; font-size: 10px; font-weight: 700;"
+        )
+        bot_h.addWidget(tag_pill)
 
         lay.addLayout(bot_h)
 
@@ -1490,18 +1514,27 @@ class MailHistoryPage(QWidget):
         self.search_in.textChanged.connect(self._on_filter_changed)
         feed_lay.addWidget(self.search_in)
 
-        # Filter Pills Bar
-        pill_row = QHBoxLayout()
-        pill_row.setSpacing(6)
+        # Filter Pills Bar (2 compact rows so all conversation stages fit cleanly)
+        pill_grid = QGridLayout()
+        pill_grid.setSpacing(6)
         self.pills = {}
-        for key, text in [("all", "All"), ("unread", "Unread"), ("replied", "Replied"), ("pending", "Pending"), ("bounced", "Bounced")]:
+        pill_defs = [
+            (0, 0, "all",          "All"),
+            (0, 1, "unread",       "Unread"),
+            (0, 2, "replied",      "HR Replied"),
+            (0, 3, "pending",      "Pending"),
+            (1, 0, "followup",     "You Replied"),
+            (1, 1, "replied_back", "Replied Back"),
+            (1, 2, "bounced",      "Bounced"),
+        ]
+        for r, c, key, text in pill_defs:
             btn = QPushButton(text)
             btn.setProperty("class", "pillBtn")
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.clicked.connect(lambda ch, k=key: self._set_status_filter(k))
-            pill_row.addWidget(btn)
+            pill_grid.addWidget(btn, r, c)
             self.pills[key] = btn
-        feed_lay.addLayout(pill_row)
+        feed_lay.addLayout(pill_grid)
 
         # Job Profile Filter Dropdown (40px height)
         self.prof_filter = QComboBox()
@@ -1728,14 +1761,9 @@ class MailHistoryPage(QWidget):
         title_str = f"{hr_name} — {comp}" if (hr_name and comp) else (hr_name or comp or mail.get("recipient"))
         self.th_title.setText(title_str)
 
-        st = mail.get("status", "Sent")
         replied = bool(mail.get("replied", 0))
-        if st == "Bounced":
-            self.th_badge.set_kind("bounced", "Bounced")
-        elif replied or st == "Replied":
-            self.th_badge.set_kind("replied", "Replied")
-        else:
-            self.th_badge.set_kind("sent", "Sent")
+        tag_kind, tag_text = db.get_thread_tag(mail)
+        self.th_badge.set_kind(tag_kind, tag_text)
         self.th_badge.setVisible(True)
 
         is_pinned = bool(mail.get("pinned", 0))
@@ -1878,6 +1906,8 @@ class MailHistoryPage(QWidget):
             self.reply_status_lbl.setText("Follow-up sent in thread!")
             self.reply_status_lbl.setStyleSheet(f"font-size: 13px; font-weight: 600; color: {theme['success']};")
             self.load_thread(self._current_mail_id, emit_signal=True, force_reload=True)
+            self._load_feed_list()
+            self.thread_updated.emit()
 
         except Exception as exc:
             self.reply_status_lbl.setText(f"Failed: {exc}")
@@ -1917,7 +1947,15 @@ class ExcelManagerPage(QWidget):
 
         self.combo_status = QComboBox()
         self.combo_status.setMinimumHeight(40)
-        self.combo_status.addItems(["All Statuses", "Replied Only", "Pending Only", "Bounced Only", "Unread Replies"])
+        self.combo_status.addItems([
+            "All Statuses",
+            "HR Replied",
+            "You Replied",
+            "Replied Back",
+            "Pending Only",
+            "Bounced Only",
+            "Unread Replies",
+        ])
         self.combo_status.currentIndexChanged.connect(self._on_filter_changed)
         f_row.addWidget(self.combo_status, 2)
 
@@ -2015,7 +2053,11 @@ class ExcelManagerPage(QWidget):
 
     def _get_filter_params(self):
         st_text = self.combo_status.currentText()
-        if "Replied" in st_text:
+        if st_text == "You Replied":
+            st = "followup"
+        elif st_text == "Replied Back":
+            st = "replied_back"
+        elif "Replied" in st_text:
             st = "replied"
         elif "Pending" in st_text:
             st = "pending"
@@ -2051,12 +2093,8 @@ class ExcelManagerPage(QWidget):
         for r, m in enumerate(rows):
             m_st = m.get("status", "Sent")
             replied = bool(m.get("replied", 0))
-            if m_st == "Bounced":
-                badge_widget = StatusBadgeWidget("bounced", "Bounced")
-            elif replied or m_st == "Replied":
-                badge_widget = StatusBadgeWidget("replied", "Replied")
-            else:
-                badge_widget = StatusBadgeWidget("sent", "Sent")
+            tag_kind, tag_text = db.get_thread_tag(m)
+            badge_widget = StatusBadgeWidget(tag_kind, tag_text)
 
             it_em = QTableWidgetItem(m.get("recipient", ""))
             it_em.setData(Qt.ItemDataRole.UserRole, m["id"])
@@ -2980,14 +3018,17 @@ class UserGuidePage(QWidget):
         lv_head.addWidget(lv_btn)
         lv_lay.addLayout(lv_head)
 
-        legend_row = QHBoxLayout()
-        legend_row.setSpacing(14)
+        legend_grid = QGridLayout()
+        legend_grid.setSpacing(12)
 
-        for kind, text, desc in (
-            ("sent",    "Sent",    "Delivered, awaiting HR reply"),
-            ("replied", "Replied", "HR responded — updates live in chat"),
-            ("bounced", "Bounced", "Delivery failed (excluded from reply rate)"),
-        ):
+        legend_items = [
+            ("sent",         "Sent",         "Initial application sent, awaiting HR reply"),
+            ("replied",      "HR Replied",   "HR responded — waiting for your reply"),
+            ("followup",     "You Replied",  "You replied back — awaiting HR's next response"),
+            ("replied_back", "Replied Back", "HR answered again after your follow-up"),
+            ("bounced",      "Bounced",      "Delivery failed (excluded from reply rate)"),
+        ]
+        for idx, (kind, text, desc) in enumerate(legend_items):
             item_box = QFrame(live_card)
             self._subboxes.append(item_box)
             ib_lay = QHBoxLayout(item_box)
@@ -3000,7 +3041,7 @@ class UserGuidePage(QWidget):
             dl.setProperty("class", "subheading")
             dl.setWordWrap(True)
             ib_lay.addWidget(dl, 1)
-            legend_row.addWidget(item_box, 1)
+            legend_grid.addWidget(item_box, idx // 3, idx % 3)
 
         # Unread Counter Visual Example
         un_box = QFrame(live_card)
@@ -3016,9 +3057,9 @@ class UserGuidePage(QWidget):
         ul.setProperty("class", "subheading")
         ul.setWordWrap(True)
         ub_lay.addWidget(ul, 1)
-        legend_row.addWidget(un_box, 1)
+        legend_grid.addWidget(un_box, 1, 2)
 
-        lv_lay.addLayout(legend_row)
+        lv_lay.addLayout(legend_grid)
         lay.addWidget(live_card)
 
         # ── 5. Quick Tips Footer Row ──
@@ -3104,7 +3145,4 @@ class UserGuidePage(QWidget):
                 "border-radius: 11px; font-size: 11px; font-weight: 700;"
             )
         for b in self._demo_badges:
-            b.set_kind(
-                "sent" if b.lbl.text() == "Sent" else ("replied" if b.lbl.text() == "Replied" else "bounced"),
-                b.lbl.text(),
-            )
+            b.set_kind(b._kind, b.lbl.text())

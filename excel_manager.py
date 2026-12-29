@@ -49,6 +49,9 @@ FONT_REPLIED = Font(name="Segoe UI", size=10, bold=True, color="166534")
 FILL_BOUNCED = PatternFill(start_color="FEE2E2", end_color="FEE2E2", fill_type="solid")
 FONT_BOUNCED = Font(name="Segoe UI", size=10, bold=True, color="991B1B")
 
+FILL_FOLLOWUP = PatternFill(start_color="E0F2FE", end_color="E0F2FE", fill_type="solid")
+FONT_FOLLOWUP = Font(name="Segoe UI", size=10, bold=True, color="075985")
+
 FILL_SENT    = PatternFill(start_color="F1F5F9", end_color="F1F5F9", fill_type="solid")
 FONT_SENT    = Font(name="Segoe UI", size=10, bold=True, color="475569")
 
@@ -92,14 +95,9 @@ def export_to_excel(filepath: str, status="all", profile_id=None, read_filter="a
 
     # Write Data Rows
     for row_idx, r in enumerate(rows, 2):
-        st = r.get("status", "Sent")
         replied = bool(r.get("replied", 0))
-        if st == "Bounced":
-            status_display = "Bounced"
-        elif replied or st == "Replied":
-            status_display = "Replied"
-        else:
-            status_display = "Pending"
+        tag_kind, tag_label = db.get_thread_tag(r)
+        status_display = "Pending" if tag_kind == "sent" else tag_label
 
         is_read_display = "Seen" if r.get("is_read", 0) or r.get("checked", 0) else "Unread"
         if not replied:
@@ -138,10 +136,13 @@ def export_to_excel(filepath: str, status="all", profile_id=None, read_filter="a
 
             # Status Column Custom Soft Badges
             if col_idx == 1:
-                if status_display == "Replied":
+                if tag_kind in ("replied", "replied_back"):
                     cell.fill = FILL_REPLIED
                     cell.font = FONT_REPLIED
-                elif status_display == "Bounced":
+                elif tag_kind == "followup":
+                    cell.fill = FILL_FOLLOWUP
+                    cell.font = FONT_FOLLOWUP
+                elif tag_kind == "bounced":
                     cell.fill = FILL_BOUNCED
                     cell.font = FONT_BOUNCED
                 else:

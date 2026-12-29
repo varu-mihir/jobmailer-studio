@@ -485,9 +485,12 @@ class MainWindow(QMainWindow):
         mail_id = mail_row.get("id")
         is_viewing = (self.stack.currentIndex() == 3)
 
+        tag_kind, tag_text = db.get_thread_tag(mail_row)
+        verb = "replied back" if tag_kind == "replied_back" else "replied"
+
         # Clickable top notification banner
         self._set_toast_banner(
-            f"Reply from {name}{company_tag} — Click to open",
+            f"{name}{company_tag} {verb} — Click to open",
             state="ok",
             clear_ms=9000,
             mail_id=mail_id,
@@ -647,15 +650,18 @@ class MainWindow(QMainWindow):
             prof_lbl.setStyleSheet(f"border: none; background: transparent; font-size: 11px; color: {theme['text_dim']};")
             r2.addWidget(prof_lbl, 1)
 
-            if st == "Bounced":
+            tag_kind, tag_text = db.get_thread_tag(m)
+            if tag_kind == "bounced":
                 pill_bg, pill_fg, pill_bd = theme["badge_bnc_bg"], theme["badge_bnc_fg"], theme["badge_bnc_bd"]
-                pill_txt = "Bounced"
-            elif replied or st == "Replied":
+            elif tag_kind == "replied_back":
+                pill_bg, pill_fg, pill_bd = theme["badge_in_bg"], theme["badge_in_fg"], theme["success"]
+            elif tag_kind == "replied":
                 pill_bg, pill_fg, pill_bd = theme["badge_rep_bg"], theme["badge_rep_fg"], theme["badge_rep_bd"]
-                pill_txt = "Replied"
+            elif tag_kind == "followup":
+                pill_bg, pill_fg, pill_bd = theme["badge_out_bg"], theme["badge_out_fg"], theme["badge_out_bd"]
             else:
                 pill_bg, pill_fg, pill_bd = theme["badge_sent_bg"], theme["badge_sent_fg"], theme["badge_sent_bd"]
-                pill_txt = "Sent"
+            pill_txt = tag_text
 
             status_pill = QLabel(pill_txt, card)
             status_pill.setObjectName("statusPill")

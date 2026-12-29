@@ -44,6 +44,9 @@ CREATE TABLE IF NOT EXISTS sent_mails (
     checked INTEGER NOT NULL DEFAULT 0,
     is_read INTEGER NOT NULL DEFAULT 0,
     unread_count INTEGER NOT NULL DEFAULT 0,
+    last_direction TEXT NOT NULL DEFAULT 'out',
+    followup_count INTEGER NOT NULL DEFAULT 0,
+    reply_count INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'Sent',
     bounce_reason TEXT NOT NULL DEFAULT ''
 );
@@ -153,6 +156,26 @@ def init_db():
         if "unread_count" not in columns:
             conn.execute("ALTER TABLE sent_mails ADD COLUMN unread_count INTEGER NOT NULL DEFAULT 0")
             conn.execute("UPDATE sent_mails SET unread_count = 1 WHERE replied = 1 AND is_read = 0")
+        need_turn_backfill = False
+        if "last_direction" not in columns:
+            conn.execute("ALTER TABLE sent_mails ADD COLUMN last_direction TEXT NOT NULL DEFAULT 'out'")
+            need_turn_backfill = True
+        if "followup_count" not in columns:
+            conn.execute("ALTER TABLE sent_mails ADD COLUMN followup_count INTEGER NOT NULL DEFAULT 0")
+            need_turn_backfill = True
+        if "reply_count" not in columns:
+            conn.execute("ALTER TABLE sent_mails ADD COLUMN reply_count INTEGER NOT NULL DEFAULT 0")
+            need_turn_backfill = True
+        if need_turn_backfill:
+            conn.execute(
+                "UPDATE sent_mails SET "
+                "reply_count = (SELECT COUNT(*) FROM messages m WHERE m.mail_id = sent_mails.id AND m.direction='in' AND m.kind='reply'), "
+                "followup_count = (SELECT COUNT(*) FROM messages m WHERE m.mail_id = sent_mails.id AND m.direction='out' AND m.kind='followup'), "
+                "last_direction = COALESCE("
+                "  (SELECT m.direction FROM messages m WHERE m.mail_id = sent_mails.id ORDER BY m.ts DESC, m.id DESC LIMIT 1), "
+                "  CASE WHEN replied=1 THEN 'in' ELSE 'out' END"
+                ")"
+            )
 
         prof_cols = [row["name"] for row in conn.execute("PRAGMA table_info(profiles)").fetchall()]
         if "footer" not in prof_cols:
@@ -267,6 +290,13 @@ def add_message(mail_id, direction, kind, message_id, sender, subject, body, ts)
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (mail_id, direction, kind, normalize_id(message_id), sender, subject, body, ts),
         )
+        if direction == "out" and kind == "followup":
+            conn.execute(
+                "UPDATE sent_mails SET last_direction='out', "
+                "followup_count=COALESCE(followup_count, 0) + 1, "
+                "is_read=1, unread_count=0 WHERE id=?",
+                (mail_id,),
+            )
 
 
 def add_sent_mail(recipient, hr_name, company, profile_id, profile_name, subject, body, message_id, attachment, sender):
@@ -274,7 +304,8 @@ def add_sent_mail(recipient, hr_name, company, profile_id, profile_name, subject
     with connect() as conn:
         cursor = conn.execute(
             "INSERT INTO sent_mails (recipient, hr_name, company, profile_id, profile_name, subject, body, "
-            "attachment, sent_at, status, is_read) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Sent', 1)",
+            "attachment, sent_at, status, is_read, last_direction, followup_count, reply_count) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Sent', 1, 'out', 0, 0)",
             (recipient, hr_name, company, profile_id, profile_name, subject, body, attachment, sent_at),
         )
         mail_id = cursor.lastrowid
@@ -424,7 +455,8 @@ def record_reply(mail_id, message_id, sender, subject, body, ts, snippet):
         )
         conn.execute(
             "UPDATE sent_mails "
-            "SET replied=1, status='Replied', is_read=0, "
+            "SET replied=1, status='Replied', last_direction='in', is_read=0, "
+            "reply_count = COALESCE(reply_count, 0) + 1, "
             "unread_count = CASE WHEN is_read=1 THEN 1 ELSE COALESCE(unread_count, 0) + 1 END, "
             "reply_at=?, reply_snippet=? WHERE id=?",
             (ts, clean_snip, mail_id),
@@ -503,6 +535,37 @@ def get_mail(mail_id):
         return _row(conn.execute("SELECT * FROM sent_mails WHERE id=?", (mail_id,)))
 
 
+def get_thread_tag(mail_row: dict) -> tuple[str, str]:
+    """
+    Return (badge_kind, display_label) reflecting the live conversation turn:
+    - Bounced: delivery failed
+    - Replied Back: HR replied after you sent a follow-up (or multiple HR replies)
+    - HR Replied: HR replied to initial application
+    - You Replied: you replied back after HR replied (waiting for HR's next reply)
+    - Follow-Up Sent: you sent a follow-up before any HR reply
+    - Sent: initial application sent, waiting
+    """
+    if not mail_row:
+        return "sent", "Sent"
+
+    st = mail_row.get("status", "Sent")
+    if st == "Bounced":
+        return "bounced", "Bounced"
+
+    replied = bool(mail_row.get("replied", 0))
+    last_dir = (mail_row.get("last_direction") or ("in" if replied else "out")).lower()
+    followups = int(mail_row.get("followup_count") or 0)
+    replies = int(mail_row.get("reply_count") or (1 if replied else 0))
+
+    if followups > 0 and last_dir == "out":
+        return "followup", "You Replied" if replied else "Follow-Up Sent"
+    if replied and last_dir == "in" and (followups > 0 or replies > 1):
+        return "replied_back", "Replied Back"
+    if replied or st == "Replied":
+        return "replied", "HR Replied"
+    return "sent", "Sent"
+
+
 def get_thread(mail_id):
     with connect() as conn:
         return _rows(conn.execute("SELECT * FROM messages WHERE mail_id=? ORDER BY ts, id", (mail_id,)))
@@ -534,6 +597,10 @@ def list_mails(search="", status="all", profile_id=None, read_filter="all"):
     status_lower = (status or "all").lower()
     if status_lower == "replied":
         sql += " AND replied=1"
+    elif status_lower == "followup":
+        sql += " AND COALESCE(followup_count, 0) > 0 AND COALESCE(last_direction, 'out') = 'out' AND status!='Bounced'"
+    elif status_lower == "replied_back":
+        sql += " AND replied=1 AND COALESCE(last_direction, 'in') = 'in' AND (COALESCE(followup_count, 0) > 0 OR COALESCE(reply_count, 0) > 1) AND status!='Bounced'"
     elif status_lower == "pending":
         sql += " AND replied=0 AND status!='Bounced'"
     elif status_lower == "bounced":
