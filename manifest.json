@@ -3,7 +3,7 @@
   "last_updated": "2026-12-29",
   "notes": "JobMailer Studio v2.1.01 - Credential Manager security, AppData migration, DSN bounce & OOO separation, Excel/CSV safety, daily limits & scheduling, pipeline stages, resume analytics, and 100% local My Device Info.",
   "download_url": "https://github.com/varu-mihir/jobmailer-studio/releases/download/v2.1.01/JobMailerStudio.exe",
-  "sha256": "a29f279d78589d4365b3e7672e04153fae9706640fcdffe4065cf1164f7aeae",
+  "sha256": "a29f279d78589d4365b3e7672e04153fae9706640fcdffe4065cf1164f7aeae2",
   "size_bytes": 57678560,
   "mandatory": false
 }

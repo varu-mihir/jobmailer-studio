@@ -47,9 +47,12 @@ def test_repo_hygiene_no_secrets_user_data_or_ai_sdks():
         "identitytoolkit.googleapis.com",
         "install_counts",
     )
+    this_test_file = Path(__file__).resolve()
     py_and_req = [root / f for f in tracked if (root / f).is_file() and (f.endswith(".py") or f == "requirements.txt")]
     py_and_req.extend(p for p in root.glob("*.py") if p.is_file())
     for p in set(py_and_req):
+        if p.resolve() == this_test_file:
+            continue
         txt = p.read_text(encoding="utf-8", errors="ignore").lower()
         for term in forbidden_terms:
             assert term not in txt, f"Forbidden dependency/reference '{term}' found in {p.name}"
