@@ -2,7 +2,7 @@
 
 <br />
 
-<img src="https://img.shields.io/badge/JobMailer_Studio-v2.1.0-0F766E?style=for-the-badge&logo=gmail&logoColor=white" alt="JobMailer Studio v2.1.0" />
+<img src="assets/app_icon.png" alt="JobMailer Studio Icon" width="88" />
 
 <h1>JobMailer Studio</h1>
 
@@ -16,11 +16,11 @@
 
 <p>
   <a href="https://github.com/varu-mihir/jobmailer-studio/releases/latest/download/JobMailerStudio.exe">
-    <img src="https://img.shields.io/badge/Download_Latest_.EXE-Windows_Desktop-115E59?style=for-the-badge&logo=windows&logoColor=white" alt="Download Latest .exe" />
+    <img src="https://img.shields.io/badge/Download_Latest_.EXE-v2.1.0_Windows-115E59?style=for-the-badge&logo=windows&logoColor=white" alt="Download Latest .exe" />
   </a>
   &nbsp;
   <a href="https://github.com/varu-mihir/jobmailer-studio/releases">
-    <img src="https://img.shields.io/badge/All_Releases-v2.1.0-334155?style=for-the-badge&logo=github&logoColor=white" alt="All Releases" />
+    <img src="https://img.shields.io/badge/All_Releases-Changelog-334155?style=for-the-badge&logo=github&logoColor=white" alt="All Releases" />
   </a>
 </p>
 
@@ -33,13 +33,21 @@
 </p>
 
 <p>
+  <a href="https://github.com/varu-mihir">
+    <img src="assets/built_by_Mv.svg" alt="Built by M_v" height="30" />
+  </a>
+</p>
+
+<p>
   <a href="#quick-download-no-coding-required">Download .EXE</a>
-  &nbsp;&middot;&nbsp;
-  <a href="#step-by-step-user-guide">User Guide</a>
   &nbsp;&middot;&nbsp;
   <a href="#features-at-a-glance">Features</a>
   &nbsp;&middot;&nbsp;
-  <a href="#run-or-build-from-source-optional">Run / Build from Source</a>
+  <a href="#step-by-step-user-guide">User Guide</a>
+  &nbsp;&middot;&nbsp;
+  <a href="#themes-navigation--shortcuts">Themes &amp; Shortcuts</a>
+  &nbsp;&middot;&nbsp;
+  <a href="#run-or-build-from-source-optional">Build from Source</a>
   &nbsp;&middot;&nbsp;
   <a href="#troubleshooting--faq">FAQ</a>
 </p>
@@ -62,14 +70,14 @@ You **do not** need to install Python, Git, or clone this repository to use JobM
 
 1. **Download** [`JobMailerStudio.exe`](https://github.com/varu-mihir/jobmailer-studio/releases/latest/download/JobMailerStudio.exe).
 2. **Place it in its own folder** (for example, `Documents\JobMailerStudio\JobMailerStudio.exe`).
-   - The app automatically saves your database (`jobmailer.db`), Gmail settings (`.env`), and attached PDF resumes (`resumes\`) right inside that same folder.
-3. **Double-click `JobMailerStudio.exe`** to start.
+   - The app automatically creates and keeps your local database (`jobmailer.db`), Gmail settings (`.env`), and attached PDF resumes (`resumes\`) right inside that same folder.
+3. **Double-click `JobMailerStudio.exe`** to launch.
 
 > [!NOTE]
 > **First-time Windows SmartScreen notice:** Because `JobMailerStudio.exe` is an unsigned indie desktop build, Windows may show *"Windows protected your PC"* on first launch. Click **More info** and then **Run anyway** to open the app.
 
 > [!TIP]
-> **Already installed? Update from inside the app:** Open **Settings** -> **Software Updates** -> click **Check for Updates**. When a new version is available, click **Download & Install Update**.
+> **Already installed? Update from inside the app:** Open **Settings** &rarr; **Software Updates** &rarr; click **Check for Updates**. When a new version is available, click **Download & Install Update**.
 
 ---
 
@@ -89,12 +97,13 @@ flowchart LR
 
 | Module | What It Does |
 | :--- | :--- |
-| **Dashboard** | Shows total sent, delivered, bounced, reply rate, unread replies, waiting threads, and per-profile reply performance. |
-| **Job Profiles** | Save reusable role templates with `{hr_name}` and `{company}` placeholders, an auto-appended email signature, and an attached PDF resume. |
+| **Dashboard** | Displays total sent, delivered, bounced, reply rate, unread replies, waiting threads, an action reminder banner, and per-profile reply performance. |
 | **Bulk Mailer** | Sends **individual 1-to-1 emails** (never CC/BCC blasts) with a 3–5 second random anti-spam delay and an automatic **Duplicate Guard** (default 15-day cooldown). |
-| **Mail Threads** | Chat-style inbox synced live with Gmail (~1.5s pulse). Automatically detects replies and delivery bounces, supports pinning, handled status, and in-thread follow-ups. |
-| **Excel Preview & Export** | Live filterable table (by Status, Profile, Read state, or Search). Double-click any row to open its thread, or export a styled `.xlsx` ledger with frozen headers and status badges. |
+| **Job Profiles** | Save reusable role templates with `{hr_name}` and `{company}` placeholders, an auto-appended email signature, and an attached PDF resume. |
+| **Mail Threads** | Chat-style inbox synced live with Gmail (~1.5s IMAP pulse). Automatically detects replies and delivery bounces, supports pinning, handled status, unread badges, and in-thread follow-ups. |
+| **Excel Preview & Export** | Live filterable ledger (by Status, Profile, Read state, or Search). Double-click any row to open its thread, or export a styled `.xlsx` report (`Applications Ledger`) with frozen headers and status badges. |
 | **Settings & Security** | Guided Google App Password setup, **Lavender Dusk** and **Ocean Breeze** themes (Light & Dark modes), configurable cooldown window (1–90 days), active Login Devices viewer, and in-app updater. |
+| **User Guide** | Built-in interactive walkthrough inside the app with quick navigation buttons to every workspace. |
 
 ---
 
@@ -106,13 +115,13 @@ Even if you have never used a developer tool before, follow these 5 steps to sen
 
 Gmail blocks regular account passwords in desktop mail apps. Instead, Google provides a dedicated 16-character **App Password** that takes 2 minutes to generate:
 
-1. Open your Google Account Security page: **[myaccount.google.com/security](https://myaccount.google.com/security)** and make sure **2-Step Verification** is turned **ON**.
+1. Open your Google Account Security page at **[myaccount.google.com/security](https://myaccount.google.com/security)** and make sure **2-Step Verification** is turned **ON**.
 2. Open **[myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords)** and sign in.
 3. Enter `JobMailer Studio` as the app name and click **Create**.
 4. Copy the 16-character code Google shows you (for example `abcd efgh ijkl mnop`).
 5. Inside JobMailer Studio, go to **Settings**:
    - **Gmail Email Address:** Your full Gmail address (`yourname@gmail.com`).
-   - **Google App Password:** Paste the 16-character code (spaces or hyphens are cleaned automatically).
+   - **Google App Password:** Paste the 16-character code (spaces or hyphens are stripped automatically).
    - **Sender Display Name:** Your full name (shown to recruiters in their inbox).
 6. Click **Save & Connect Live**. Once connected, the top-right status pill turns green.
 
@@ -129,7 +138,7 @@ A **Job Profile** stores everything for one job role so you do not have to retyp
 2. Fill in the fields:
    - **Profile name:** e.g. `Python Backend Developer`
    - **Subject:** Supports `{company}` and `{hr_name}` (e.g. `Application for Python Developer at {company} - Alex`)
-   - **Body:** Write your cover note using `{hr_name}` and `{company}`. If an HR name is blank, it automatically uses `Hiring Manager`.
+   - **Body:** Write your cover note using `{hr_name}` and `{company}`. If an HR name is blank, it automatically defaults to `Hiring Manager`.
    - **Signature:** Your closing name, phone number, and portfolio/LinkedIn links (automatically appended after `-- `).
 3. Click **Browse PDF** to attach your resume (copied safely into the local `resumes\` folder).
 4. Click **Save profile**.
@@ -186,17 +195,17 @@ Open **Mail Threads** to see every application organized like a messaging app:
 
 ---
 
-## Appearance & Keyboard Shortcuts
+## Themes, Navigation & Shortcuts
 
-Switch themes anytime in **Settings -> Appearance Theme & Mode**:
+Customize the workspace anytime in **Settings &rarr; Appearance Theme & Mode**:
 
-- **Themes:** `Lavender Dusk` or `Ocean Breeze`
-- **Modes:** `Light Mode` or `Dark Mode`
-- **Sidebar:** Click the menu icon next to the app title to collapse or expand the navigation rail.
+- **Theme Families:** `Ocean Breeze` (default) or `Lavender Dusk`
+- **Color Modes:** `Light Mode` or `Dark Mode`
+- **Collapsible Sidebar:** Click the menu icon next to the app title to collapse or expand the navigation rail (unread reply badges stay visible in both states).
 
 | Shortcut | Action |
 | :--- | :--- |
-| <kbd>Ctrl</kbd> + <kbd>+</kbd> | Zoom UI in |
+| <kbd>Ctrl</kbd> + <kbd>+</kbd> (or <kbd>Ctrl</kbd> + <kbd>=</kbd>) | Zoom UI in |
 | <kbd>Ctrl</kbd> + <kbd>-</kbd> | Zoom UI out |
 | <kbd>Ctrl</kbd> + <kbd>0</kbd> | Reset UI zoom to default |
 
@@ -206,7 +215,7 @@ Switch themes anytime in **Settings -> Appearance Theme & Mode**:
 
 - **Your data stays on your PC:** Application history (`jobmailer.db`), resumes (`resumes\`), and Gmail credentials (`.env`) are stored locally in the app folder.
 - **No external mail server:** JobMailer Studio connects directly from your PC to Gmail (`smtp.gmail.com:465` and `imap.gmail.com`).
-- **Login Devices security check:** In **Settings -> Login Devices & Account Security**, the app uses a one-way SHA-256 hash of your email address (never your plain email or password) so you can see which PCs are active on the same Gmail account.
+- **Login Devices security check:** In **Settings &rarr; Login Devices & Account Security**, the app uses a one-way SHA-256 hash of your email address (never your plain email or password) so you can see which PCs are active on the same Gmail account.
 
 ---
 
@@ -258,7 +267,7 @@ Double-click **`build_exe.bat`** (or run `build_exe.bat` in a terminal). The bui
 6. Outputs the standalone executable to **`dist\JobMailerStudio.exe`**.
 
 <details>
-<summary>Dependencies & Project Structure</summary>
+<summary>Dependencies &amp; Repository Structure</summary>
 
 **Dependencies (`requirements.txt`):**
 - `PySide6>=6.6` — Native Qt desktop interface and SVG icon rendering
@@ -285,7 +294,8 @@ jobmailer-studio/
 ├── manifest.json       # Release metadata read by the in-app updater
 ├── version_info.txt    # Windows executable metadata embedded into JobMailerStudio.exe
 ├── app_icon.ico        # Application window, taskbar, and .exe icon
-└── requirements.txt    # Python package requirements
+├── requirements.txt    # Python package requirements
+└── assets/             # App icon PNG and M_v brand logos/badges for documentation
 ```
 
 </details>
@@ -296,7 +306,7 @@ jobmailer-studio/
 1. Bump `APP_VERSION` in `main.py` and `updater.py`, plus `filevers`/`prodvers`/`FileVersion`/`ProductVersion` in `version_info.txt`.
 2. Run `build_exe.bat` to generate `dist\JobMailerStudio.exe`.
 3. Create a new GitHub Release (for example tag `v2.2.0`) and upload `JobMailerStudio.exe` as a release asset.
-4. Update `manifest.json` (`version`, `notes`, and `download_url`) on the `main` branch so existing users get notified via **Settings -> Check for Updates** and the README's **Latest Release** button automatically points to the new `.exe`.
+4. Update `manifest.json` (`version`, `notes`, and `download_url`) on the `main` branch so existing users get notified via **Settings &rarr; Check for Updates** and the README's **Latest Release** button automatically points to the new `.exe`.
 
 </details>
 
@@ -317,7 +327,7 @@ jobmailer-studio/
 <summary><strong>2. Windows SmartScreen shows "Windows protected your PC"</strong></summary>
 
 - This appears for new unsigned `.exe` files downloaded from the internet.
-- Click **More info** -> **Run anyway**.
+- Click **More info** &rarr; **Run anyway**.
 - If you build the `.exe` yourself using `build_exe.bat`, you can also submit `dist\JobMailerStudio.exe` to [Microsoft Security Intelligence](https://www.microsoft.com/en-us/wdsi/filesubmission) to help build reputation over time.
 
 </details>
@@ -344,5 +354,21 @@ jobmailer-studio/
 ---
 
 <div align="center">
-  <sub>Created by <strong>M_v</strong> &middot; JobMailer Studio v2.1.0</sub>
+
+<br />
+
+<a href="https://github.com/varu-mihir">
+  <img src="assets/Mv_avatar.gif" alt="M_v" width="60" />
+</a>
+
+<br /><br />
+
+<a href="https://github.com/varu-mihir">
+  <img src="assets/created_by_Mv.svg" alt="Created by M_v" height="32" />
+</a>
+
+<p>
+  <sub><em>Built late at night, shipped with coffee.</em> &middot; JobMailer Studio v2.1.0</sub>
+</p>
+
 </div>
